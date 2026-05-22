@@ -798,7 +798,6 @@ def triagem_inteligente_solicitacao(sender, instance, created, **kwargs):
     else:
         if update_fields is not None and 'status' not in update_fields:
             return
-        # Sincronização: Síndico altera Solicitação -> Atualiza O.S.
         status_map = {
             'PENDENTE': 'Pendente',
             'EM_ANDAMENTO': 'Em Andamento',
@@ -814,7 +813,6 @@ def sync_os_to_solicitacao(sender, instance, created, **kwargs):
     update_fields = kwargs.get('update_fields')
     if update_fields is not None and 'status' not in update_fields:
         return
-    # Sincronização: Zelador altera O.S. -> Atualiza Solicitação
     if instance.solicitacao_origem:
         status_map = {
             'Pendente': 'PENDENTE',
