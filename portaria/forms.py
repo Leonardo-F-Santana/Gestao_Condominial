@@ -232,7 +232,7 @@ class CustomUserChangeForm(BaseUserChangeForm):
 
         is_superuser = cleaned_data.get("is_superuser", False)
 
-        if not is_superuser and tipo_usuario in ['sindico', 'porteiro', 'morador'] and not condominios:
+        if not is_superuser and tipo_usuario in ['sindico', 'porteiro', 'morador', 'zelador'] and not condominios:
 
             self.add_error('condominios', 'Pelo menos um condomínio é obrigatório para este tipo de usuário.')
 
@@ -268,7 +268,7 @@ class CustomUserCreationForm(BaseUserCreationForm):
 
         condominios = cleaned_data.get("condominios")
 
-        if tipo_usuario in ['sindico', 'porteiro', 'morador'] and not condominios:
+        if tipo_usuario in ['sindico', 'porteiro', 'morador', 'zelador'] and not condominios:
 
             self.add_error('condominios', 'Pelo menos um condomínio é obrigatório para este tipo de usuário.')
 

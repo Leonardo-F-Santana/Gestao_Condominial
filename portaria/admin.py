@@ -18,7 +18,7 @@ from unfold.forms import AdminPasswordChangeForm, UserChangeForm, UserCreationFo
 
 from .models import (
 
-    Condominio, Sindico, Porteiro, Visitante, Morador, Encomenda, Solicitacao, Aviso, Notificacao, AreaComum, Reserva, Cobranca, Mensagem, Ocorrencia, DocumentoCondominio
+    Condominio, Sindico, Porteiro, Zelador, Visitante, Morador, Encomenda, Solicitacao, Aviso, Notificacao, AreaComum, Reserva, Cobranca, Mensagem, Ocorrencia, DocumentoCondominio
 
 )
 
@@ -134,6 +134,28 @@ class PorteiroUserInline(TabularInline):
 
         return False
 
+class ZeladorUserInline(TabularInline):
+
+    model = User.condominios.through
+
+    extra = 0
+
+    can_delete = True
+
+    verbose_name = "Zelador"
+
+    verbose_name_plural = "Zeladores"
+
+    readonly_fields = ('customuser',)
+
+    def get_queryset(self, request):
+
+        return super().get_queryset(request).filter(customuser__tipo_usuario='zelador')
+
+    def has_add_permission(self, request, obj=None):
+
+        return False
+
 class MoradorUserInline(TabularInline):
 
     model = User.condominios.through
@@ -168,11 +190,11 @@ class UserAdmin(BaseUserAdmin, ModelAdmin):
 
     filter_horizontal = ('groups', 'condominios')
 
-    list_display = ('username', 'first_name', 'email', 'tipo_usuario', 'get_condominios_list', 'is_active')
+    list_display = ('username', 'get_nome_completo', 'email', 'tipo_usuario', 'get_condominios_list', 'is_active')
 
     list_filter = ('condominios', 'tipo_usuario', 'is_active')
 
-    search_fields = ('username', 'first_name', 'email', 'morador__cpf')
+    search_fields = ('username', 'first_name', 'last_name', 'email', 'morador__nome', 'sindico__nome', 'porteiro_perfil__nome', 'zelador_perfil__nome', 'morador__cpf')
 
     ordering = ('username',)
 
@@ -218,6 +240,19 @@ class UserAdmin(BaseUserAdmin, ModelAdmin):
 
     get_condominios_list.short_description = 'Condomínios'
 
+    def get_nome_completo(self, obj):
+        if hasattr(obj, 'morador') and obj.morador:
+            return obj.morador.nome
+        if hasattr(obj, 'sindico') and obj.sindico:
+            return obj.sindico.nome
+        if hasattr(obj, 'porteiro_perfil') and obj.porteiro_perfil:
+            return obj.porteiro_perfil.nome
+        if hasattr(obj, 'zelador_perfil') and obj.zelador_perfil:
+            return obj.zelador_perfil.nome
+        return obj.get_full_name() or obj.first_name
+
+    get_nome_completo.short_description = 'Nome Completo'
+
     def get_queryset(self, request):
 
         qs = super().get_queryset(request)
@@ -233,6 +268,36 @@ class UserAdmin(BaseUserAdmin, ModelAdmin):
             return qs.filter(condominios=condominio_ativo)
 
         return qs.none()
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        obj = form.instance
+        if obj.tipo_usuario == 'morador':
+            for cond in obj.condominios.all():
+                if not Morador.objects.filter(usuario=obj, condominio=cond).exists():
+                    Morador.objects.create(
+                        usuario=obj,
+                        condominio=cond,
+                        nome=obj.first_name or obj.username,
+                        email=obj.email,
+                        apartamento='N/A'
+                    )
+        elif obj.tipo_usuario == 'porteiro':
+            for cond in obj.condominios.all():
+                if not Porteiro.objects.filter(usuario=obj, condominio=cond).exists():
+                    Porteiro.objects.create(
+                        usuario=obj,
+                        condominio=cond,
+                        nome=obj.first_name or obj.username
+                    )
+        elif obj.tipo_usuario == 'zelador':
+            for cond in obj.condominios.all():
+                if not Zelador.objects.filter(usuario=obj, condominio=cond).exists():
+                    Zelador.objects.create(
+                        usuario=obj,
+                        condominio=cond,
+                        nome=obj.first_name or obj.username
+                    )
 
 @admin.register(Group)
 
@@ -268,7 +333,7 @@ class CondominioAdmin(ModelAdmin):
 
     list_editable = ()
 
-    inlines = [SindicoUserInline, PorteiroUserInline, MoradorUserInline, DocumentoInline]
+    inlines = [SindicoUserInline, ZeladorUserInline, PorteiroUserInline, MoradorUserInline, DocumentoInline]
 
     def get_status_ativo(self, obj):
 
@@ -301,6 +366,18 @@ class SindicoAdmin(TenantAdminMixin, ModelAdmin):
         return obj.condominio.nome if obj.condominio else ""
 
     get_condominios.short_description = 'Condomínio'
+
+@admin.register(Zelador)
+
+class ZeladorAdmin(TenantAdminMixin, ModelAdmin):
+
+    list_display = ('nome', 'usuario', 'condominio')
+
+    list_filter = ('condominio',)
+
+    search_fields = ('nome', 'usuario__username', 'condominio__nome')
+
+    autocomplete_fields = ('usuario', 'condominio')
 
 @admin.register(Porteiro)
 

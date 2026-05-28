@@ -108,6 +108,14 @@
                         </a>
                     </li>
                     <li class="nav-item">
+                        <a class="nav-link {% if request.resolver_match.url_name == 'morador_pautas_lista' %}active{% endif %}" href="{% url 'morador_pautas_lista' %}">
+                            <i class="bi bi-ui-checks"></i> Assembleias e Votações
+                            {% if votacoes_pendentes_count > 0 %}
+                                <span class="badge bg-danger rounded-pill ms-1 badge-notificacao">{{ votacoes_pendentes_count }}</span>
+                            {% endif %}
+                        </a>
+                    </li>
+                    <li class="nav-item">
                         <a class="nav-link {% if request.resolver_match.url_name == 'morador_feedback' %}active{% endif %}" href="{% url 'morador_feedback' %}">
                             <i class="bi bi-chat-left-dots"></i> Sugestões/Feedback
                         </a>

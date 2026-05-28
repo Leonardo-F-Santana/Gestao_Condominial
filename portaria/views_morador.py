@@ -689,55 +689,59 @@ def fazer_reserva(request, area_id):
 
         if data:
 
-            conflito = Reserva.objects.filter(
+            from django.db import transaction
 
-                area=area,
+            with transaction.atomic():
 
-                data=data,
-
-                status__in=['PENDENTE', 'APROVADA'],
-
-            ).exists()
-
-            if conflito:
-
-                messages.error(request, 'Esta data já está reservada. Escolha outra data disponível.')
-
-            else:
-
-                reserva = Reserva.objects.create(
+                conflito = Reserva.objects.select_for_update().filter(
 
                     area=area,
 
-                    morador=morador,
-
                     data=data,
 
-                    horario_inicio=area.horario_abertura,
+                    status__in=['PENDENTE', 'APROVADA'],
 
-                    horario_fim=area.horario_fechamento,
+                ).exists()
 
-                    observacoes=observacoes,
+                if conflito:
 
-                )
+                    messages.error(request, 'Esta data já está reservada. Escolha outra data disponível.')
 
-                notificar_sindicos_do_condominio(
+                else:
 
-                    condominio=morador.condominio,
+                    reserva = Reserva.objects.create(
 
-                    tipo='reserva',
+                        area=area,
 
-                    titulo='Nova Reserva',
+                        morador=morador,
 
-                    mensagem=f'O morador {morador.nome[:20]} solicitou a reserva de {area.nome}.',
+                        data=data,
 
-                    link='/sindico/reservas/'
+                        horario_inicio=area.horario_abertura,
 
-                )
+                        horario_fim=area.horario_fechamento,
 
-                messages.success(request, f'Reserva de {area.nome} para {data} solicitada com sucesso!')
+                        observacoes=observacoes,
 
-                return redirect('morador_reservas')
+                    )
+
+                    notificar_sindicos_do_condominio(
+
+                        condominio=morador.condominio,
+
+                        tipo='reserva',
+
+                        titulo='Nova Reserva',
+
+                        mensagem=f'O morador {morador.nome[:20]} solicitou a reserva de {area.nome}.',
+
+                        link='/sindico/reservas/'
+
+                    )
+
+                    messages.success(request, f'Reserva de {area.nome} para {data} solicitada com sucesso!')
+
+                    return redirect('morador_reservas')
 
         else:
 

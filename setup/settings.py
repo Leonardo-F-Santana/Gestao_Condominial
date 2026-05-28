@@ -29,6 +29,8 @@ CSRF_TRUSTED_ORIGINS = [
     'http://127.0.0.1:8000',
 
     'http://192.168.1.49:8000',
+    
+    'http://192.168.1.33:8000',
 
 ] + [o.strip() for o in _csrf_origins_env.split(',') if o.strip()]
 
@@ -153,15 +155,14 @@ TEMPLATES = [
 WSGI_APPLICATION = 'setup.wsgi.application'
 
 DATABASES = {
-
     'default': {
-
-        'ENGINE': 'django.db.backends.sqlite3',
-
-        'NAME': BASE_DIR / 'db.sqlite3',
-
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': os.getenv('DB_NAME'),
+        'USER': os.getenv('DB_USER'),
+        'PASSWORD': os.getenv('DB_PASSWORD'),
+        'HOST': os.getenv('DB_HOST', 'localhost'),
+        'PORT': os.getenv('DB_PORT', '5432'),
     }
-
 }
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -385,6 +386,16 @@ UNFOLD = {
                         "icon": "admin_panel_settings",
 
                         "link": reverse_lazy("admin:portaria_sindico_changelist"),
+
+                    },
+
+                    {
+
+                        "title": "Zeladores",
+
+                        "icon": "engineering",
+
+                        "link": reverse_lazy("admin:portaria_zelador_changelist"),
 
                     },
 

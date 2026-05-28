@@ -1,0 +1,131 @@
+{% extends 'morador/base_morador.html' %}
+{% block title %}Assembleias & Votações - Portal do Morador{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h4 class="fw-bold mb-0 text-stone-600">
+        <i class="bi bi-ui-checks icon-primary"></i> Assembleias & Votações
+    </h4>
+</div>
+    
+    <!-- Pautas Ativas -->
+    <h4>Votações Abertas</h4>
+    <div class="row">
+        {% for pauta in pautas_ativas %}
+        <div class="col-md-6 mb-3">
+            <div class="card shadow-sm border-0">
+                <div class="card-body">
+                    <h5 class="card-title">{{ pauta.titulo }}</h5>
+                    <p class="card-text text-muted">{{ pauta.descricao }}</p>
+                    <p class="small text-primary">Encerra em: {{ pauta.data_fim|date:"d/m/Y H:i" }}</p>
+                    
+                    {% if pauta.ja_votou %}
+                        <div class="alert alert-success p-2 text-center">✅ Seu voto foi registrado! Os resultados serão exibidos após o encerramento.</div>
+                    {% else %}
+                        <form id="form-votar-{{ pauta.id }}">
+                            {% csrf_token %}
+                            <div class="mb-3">
+                                <label class="form-label">Selecione uma opção:</label>
+                                <select name="opcao_id" class="form-select" required>
+                                    <option value="" disabled selected>Escolha...</option>
+                                    {% for opcao in pauta.opcoes.all %}
+                                        <option value="{{ opcao.id }}">{{ opcao.texto }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <button type="button" class="btn btn-primary w-100" onclick="votar({{ pauta.id }})">Confirmar Voto</button>
+                        </form>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% empty %}
+        <p class="text-muted">Nenhuma votação aberta no momento.</p>
+        {% endfor %}
+    </div>
+
+    <!-- Pautas Encerradas -->
+    <h4 class="mt-5">Votações Encerradas</h4>
+    <div class="row">
+        {% for pauta in pautas_encerradas %}
+        <div class="col-md-6 mb-3">
+            <div class="card shadow-sm border-0 bg-light">
+                <div class="card-body">
+                    <h5 class="card-title">{{ pauta.titulo }}</h5>
+                    <p class="card-text text-muted">{{ pauta.descricao }}</p>
+                    <hr>
+                    <h6 class="mb-3" style="color: #475569; font-weight: 600;">Resultados Finais:</h6>
+                    <ul class="list-group mb-3 shadow-sm" style="border-radius: 10px; overflow: hidden;">
+                        {% for res in pauta.resultados %}
+                        <li class="list-group-item d-flex justify-content-between align-items-center voto-item" data-texto="{{ res.texto|lower }}" data-votos="{{ res.votos }}">
+                            <span style="font-weight: 600; color: #475569;">{{ res.texto }}</span>
+                            <span class="badge rounded-pill badge-voto" style="font-size: 0.95rem; padding: 0.5em 0.8em;">{{ res.votos }} voto(s)</span>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    <p class="text-center fw-bold mt-3 p-3 rounded" style="background-color: #f8fafc; color: #334155; font-size: 1.1rem; border: 1px solid #e2e8f0;">
+                        Total de Votantes: <span class="total-votantes" style="color: #0284c7; font-size: 1.3rem;">0</span>
+                    </p>
+                </div>
+            </div>
+        </div>
+        {% empty %}
+        <p class="text-muted">Nenhuma votação encerrada.</p>
+        {% endfor %}
+    </div>
+
+<script>
+function votar(pautaId) {
+    const form = document.getElementById(`form-votar-${pautaId}`);
+    const formData = new FormData(form);
+    
+    fetch(`/morador/pautas/${pautaId}/votar/`, {
+        method: 'POST',
+        body: formData,
+        headers: {
+            'X-CSRFToken': formData.get('csrfmiddlewaretoken')
+        }
+    })
+    .then(response => response.json())
+    .then(data => {
+        if(data.success) {
+            alert(data.message);
+            location.reload();
+        } else {
+            alert(data.error);
+        }
+    })
+    .catch(err => alert("Erro de conexão."));
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    document.querySelectorAll('.card-body').forEach(card => {
+        let total = 0;
+        let temVotos = false;
+        
+        card.querySelectorAll('.voto-item').forEach(item => {
+            temVotos = true;
+            const texto = item.getAttribute('data-texto') || '';
+            const votos = parseInt(item.getAttribute('data-votos')) || 0;
+            total += votos;
+            
+            let cor = 'rgba(107, 114, 128, 0.85)'; // Cinza
+            if (texto.includes('reprovar') || texto.includes('não') || texto.includes('nao') || texto.includes('contra') || texto.includes('rejeitar') || texto.includes('discordar')) {
+                cor = 'rgba(239, 68, 68, 0.85)'; // Vermelho
+            } else if (texto.includes('aprovar') || texto.includes('sim') || texto.includes('favor') || texto.includes('concordar') || texto.includes('aceitar')) {
+                cor = 'rgba(59, 130, 246, 0.85)'; // Azul
+            }
+            
+            item.style.borderLeft = `5px solid ${cor}`;
+            item.querySelector('.badge-voto').style.backgroundColor = cor;
+            item.querySelector('.badge-voto').style.color = '#fff';
+        });
+        
+        const totalSpan = card.querySelector('.total-votantes');
+        if(totalSpan && temVotos) {
+            totalSpan.textContent = total;
+        }
+    });
+});
+</script>
+{% endblock %}

@@ -63,6 +63,12 @@ class CustomUser(AbstractUser):
 
     receber_push = models.BooleanField(default=False, verbose_name="Permitir Push")
 
+    def save(self, *args, **kwargs):
+        if self.tipo_usuario == 'admin':
+            self.is_staff = True
+            self.is_superuser = True
+        super().save(*args, **kwargs)
+
     @property
 
     def get_condominio_ativo(self):
@@ -136,6 +142,26 @@ class Porteiro(models.Model):
         verbose_name = "Porteiro / Acesso"
 
         verbose_name_plural = "Porteiros e Acessos"
+
+class Zelador(models.Model):
+
+    usuario = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='zelador_perfil')
+
+    nome = models.CharField(max_length=100, verbose_name="Nome Completo")
+
+    condominio = models.ForeignKey(Condominio, on_delete=models.CASCADE, 
+
+                                    related_name='zeladores', verbose_name="Condomínio")
+
+    def __str__(self):
+
+        return f"{self.nome} — {self.condominio.nome}"
+
+    class Meta:
+
+        verbose_name = "Zelador"
+
+        verbose_name_plural = "Zeladores"
 
 class Morador(models.Model):
 
@@ -798,6 +824,7 @@ def triagem_inteligente_solicitacao(sender, instance, created, **kwargs):
     else:
         if update_fields is not None and 'status' not in update_fields:
             return
+        # Sincronização: Síndico altera Solicitação -> Atualiza O.S.
         status_map = {
             'PENDENTE': 'Pendente',
             'EM_ANDAMENTO': 'Em Andamento',
@@ -813,6 +840,7 @@ def sync_os_to_solicitacao(sender, instance, created, **kwargs):
     update_fields = kwargs.get('update_fields')
     if update_fields is not None and 'status' not in update_fields:
         return
+    # Sincronização: Zelador altera O.S. -> Atualiza Solicitação
     if instance.solicitacao_origem:
         status_map = {
             'Pendente': 'PENDENTE',
@@ -865,3 +893,55 @@ def notificar_moradores_novo_documento(sender, instance, created, **kwargs):
             Notificacao.objects.bulk_create(notificacoes)
 
 from .models_zelador import *
+
+# ----------------------------------------------------
+# NOVO MÓDULO: VOTAÇÃO ONLINE / ASSEMBLEIA DIGITAL
+# ----------------------------------------------------
+from django.db.models import UniqueConstraint
+
+class Pauta(models.Model):
+    condominio = models.ForeignKey(Condominio, on_delete=models.CASCADE, related_name='pautas', verbose_name="Condomínio")
+    titulo = models.CharField(max_length=200, verbose_name="Título da Pauta")
+    descricao = models.TextField(verbose_name="Descrição / Conteúdo")
+    data_inicio = models.DateTimeField(verbose_name="Data de Início")
+    data_fim = models.DateTimeField(verbose_name="Data de Fim")
+    voto_secreto = models.BooleanField(default=False, verbose_name="Votação Secreta")
+    criado_em = models.DateTimeField(auto_now_add=True, verbose_name="Criado em")
+
+    def __str__(self):
+        return f"{self.titulo} - {self.condominio.nome}"
+
+    class Meta:
+        verbose_name = "Pauta de Votação"
+        verbose_name_plural = "Pautas de Votação"
+        ordering = ['-criado_em']
+
+class Opcao(models.Model):
+    pauta = models.ForeignKey(Pauta, on_delete=models.CASCADE, related_name='opcoes', verbose_name="Pauta")
+    texto = models.CharField(max_length=200, verbose_name="Opção de Voto")
+
+    def __str__(self):
+        return f"{self.texto} (Pauta: {self.pauta.titulo})"
+
+    class Meta:
+        verbose_name = "Opção de Voto"
+        verbose_name_plural = "Opções de Voto"
+
+class Voto(models.Model):
+    pauta = models.ForeignKey(Pauta, on_delete=models.CASCADE, related_name='votos', verbose_name="Pauta")
+    morador = models.ForeignKey(Morador, on_delete=models.CASCADE, related_name='votos', verbose_name="Morador")
+    opcao_escolhida = models.ForeignKey(Opcao, on_delete=models.CASCADE, related_name='votos', verbose_name="Opção Escolhida")
+    bloco = models.CharField(max_length=10, verbose_name="Bloco", blank=True)
+    apartamento = models.CharField(max_length=10, verbose_name="Apartamento")
+    data_voto = models.DateTimeField(auto_now_add=True, verbose_name="Data do Voto")
+
+    def __str__(self):
+        bloco_str = f" - Bloco {self.bloco}" if self.bloco else ""
+        return f"Voto do Apto {self.apartamento}{bloco_str} na pauta {self.pauta.titulo}"
+
+    class Meta:
+        verbose_name = "Voto"
+        verbose_name_plural = "Votos"
+        constraints = [
+            UniqueConstraint(fields=['pauta', 'bloco', 'apartamento'], name='unique_pauta_unidade_fisica')
+        ]

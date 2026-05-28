@@ -753,7 +753,9 @@ def solicitacoes_sindico(request):
 
 def responder_solicitacao_sindico(request, solicitacao_id):
 
-    solicitacao = get_object_or_404(Solicitacao, id=solicitacao_id)
+    condominio = get_condominio_ativo(request)
+
+    solicitacao = get_object_or_404(Solicitacao, id=solicitacao_id, condominio=condominio)
 
     if request.method == 'POST':
         if solicitacao.status == 'CONCLUIDO':
@@ -942,7 +944,9 @@ def editar_aviso_sindico(request, aviso_id):
 
     pass
 
-    aviso = get_object_or_404(Aviso, id=aviso_id)
+    condominio = get_condominio_ativo(request)
+
+    aviso = get_object_or_404(Aviso, id=aviso_id, condominio=condominio)
 
     if request.method == 'POST':
 
@@ -996,7 +1000,9 @@ def excluir_aviso_sindico(request, aviso_id):
 
     pass
 
-    aviso = get_object_or_404(Aviso, id=aviso_id)
+    condominio = get_condominio_ativo(request)
+
+    aviso = get_object_or_404(Aviso, id=aviso_id, condominio=condominio)
 
     if request.method == 'POST':
 

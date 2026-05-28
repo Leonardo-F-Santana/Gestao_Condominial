@@ -1,0 +1,301 @@
+{% extends 'sindico/base_sindico.html' %}
+{% block content %}
+<div class="container mt-4">
+    <h2>Gerenciar Votações / Assembleia Digital</h2>
+    
+    <!-- Formulário para Criar Pauta -->
+    <div class="card shadow-sm border-0 mt-4 mb-5">
+        <div class="card-body">
+            <h4 class="card-title mb-4">Nova Pauta</h4>
+            <form method="POST" action="{% url 'sindico_criar_pauta' %}">
+                {% csrf_token %}
+                <div class="mb-3">
+                    <label class="form-label">Título da Pauta</label>
+                    <input type="text" name="titulo" class="form-control" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Descrição</label>
+                    <textarea name="descricao" class="form-control" rows="3" required></textarea>
+                </div>
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label">Data/Hora Início</label>
+                        <input type="datetime-local" name="data_inicio" class="form-control" required>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label">Data/Hora Fim</label>
+                        <input type="datetime-local" name="data_fim" class="form-control" required>
+                    </div>
+                </div>
+                
+                <h6 class="mt-3">Opções de Voto</h6>
+                <div id="opcoes-container">
+                    <input type="text" name="opcoes[]" class="form-control mb-2" placeholder="Opção 1 (ex: Aprovar)" required>
+                    <input type="text" name="opcoes[]" class="form-control mb-2" placeholder="Opção 2 (ex: Rejeitar)" required>
+                </div>
+                <button type="button" class="btn btn-outline-secondary btn-sm mb-4" onclick="addOpcao()">+ Adicionar Opção</button>
+                
+                <br>
+                <div class="form-check form-switch mb-4 mt-2">
+                    <input class="form-check-input" type="checkbox" id="votoSecreto" name="voto_secreto">
+                    <label class="form-check-label" for="votoSecreto">Votação Secreta (ocultar identidade dos eleitores)</label>
+                </div>
+                <button type="submit" class="btn btn-primary">Criar Pauta</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Exemplo de Visualização de Resultados em Tempo Real (Chart.js) -->
+    <div class="card shadow-sm border-0 mb-5">
+        <div class="card-body">
+            <h4 class="card-title mb-4">Monitoramento em Tempo Real</h4>
+            <div class="row align-items-center mb-3">
+                <div class="col-md-8">
+                    <label class="form-label">Selecione uma Pauta para ver os resultados:</label>
+                    <div class="input-group">
+                        <select id="pauta-id-input" class="form-select text-truncate" onchange="carregarGrafico()">
+                            <option value="" disabled selected>Escolha uma pauta da lista...</option>
+                            {% for p in pautas %}
+                                <option value="{{ p.id }}">{{ p.titulo|truncatechars:35 }} (Início: {{ p.data_inicio|date:"d/m/y" }})</option>
+                            {% empty %}
+                                <option value="" disabled>Nenhuma pauta criada neste condomínio.</option>
+                            {% endfor %}
+                        </select>
+                        <button class="btn btn-success" type="button" onclick="carregarGrafico()">
+                            <i class="bi bi-arrow-clockwise"></i> Atualizar
+                        </button>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="row">
+                <div class="col-md-8 mx-auto" style="max-width: 500px;">
+                    <!-- Título do gráfico em HTML puro para manter a fonte idêntica -->
+                    <h5 id="titulo-grafico" class="text-center mt-3 mb-4 fw-bold" style="color: #334155; display: none;"></h5>
+                    <!-- Canvas onde o Chart.js será desenhado -->
+                    <canvas id="graficoVotos"></canvas>
+                    <!-- Detalhes dos votos -->
+                    <div id="detalhes-votos" class="mt-4" style="display: none;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Histórico de Votações Encerradas -->
+<div class="card shadow-sm border-0 mb-5">
+    <div class="card-body">
+        <h4 class="card-title mb-4" style="color: #334155; font-weight: 600;"><i class="bi bi-archive me-2" style="color: #94a3b8;"></i>Votações Encerradas</h4>
+        {% if pautas_encerradas %}
+            <div class="row row-cols-1 row-cols-md-2 g-4">
+            {% for pauta in pautas_encerradas %}
+                <div class="col">
+                    <div class="card h-100 shadow-sm" style="background-color: #f8fafc; border-radius: 12px; border: 1px solid #e2e8f0;">
+                        <div class="card-body d-flex flex-column">
+                            <h5 class="card-title fw-bold mb-2" style="color: #1e293b; font-size: 1.1rem;">{{ pauta.titulo }}</h5>
+                            <p class="card-text text-muted small mb-3 flex-grow-1">{{ pauta.descricao|truncatechars:100 }}</p>
+                            <div class="d-flex justify-content-between align-items-center mt-3 pt-3 border-top" style="border-color: #e2e8f0 !important;">
+                                <span class="badge" style="background-color: #e2e8f0; color: #475569; font-weight: 500; font-size: 0.75rem;"><i class="bi bi-calendar-x me-1"></i> {{ pauta.data_fim|date:"d/m/Y \à\s H:i" }}</span>
+                                <button type="button" class="btn btn-sm rounded-pill px-3" style="background-color: #e0f2fe; color: #0284c7; font-weight: 600; border: none; font-size: 0.8rem;" onclick="selecionarEcarregarGrafico({{ pauta.id }})">Ver Resultados</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            {% endfor %}
+            </div>
+        {% else %}
+            <div class="alert text-center border-0 p-4" style="background-color: #f8fafc; color: #64748b; border-radius: 12px; border: 1px dashed #cbd5e1 !important;">
+                <i class="bi bi-inbox fs-3 d-block mb-2" style="color: #cbd5e1;"></i>
+                Nenhuma votação encerrada encontrada neste condomínio.
+            </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Importação do Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+function addOpcao() {
+    const container = document.getElementById('opcoes-container');
+    
+    // Cria um container para o input e o botão (input-group)
+    const wrapper = document.createElement('div');
+    wrapper.className = 'input-group mb-2';
+    
+    // Cria o campo de texto
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.name = 'opcoes[]';
+    input.className = 'form-control';
+    input.placeholder = 'Nova Opção';
+    input.required = true;
+    
+    // Cria o botão de excluir
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-outline-danger';
+    btn.type = 'button';
+    btn.title = 'Remover esta opção';
+    btn.innerHTML = '<i class="bi bi-trash"></i>';
+    btn.onclick = function() {
+        wrapper.remove();
+    };
+    
+    wrapper.appendChild(input);
+    wrapper.appendChild(btn);
+    container.appendChild(wrapper);
+}
+
+function selecionarEcarregarGrafico(id) {
+    const select = document.getElementById('pauta-id-input');
+    select.value = id;
+    carregarGrafico();
+    
+    // Rola a tela suavemente para o gráfico
+    const tituloGrafico = document.getElementById('titulo-grafico');
+    if(tituloGrafico) {
+        window.scrollTo({
+            top: tituloGrafico.offsetTop - 150,
+            behavior: 'smooth'
+        });
+    }
+}
+
+let meuGrafico = null;
+
+function carregarGrafico() {
+    const pautaId = document.getElementById('pauta-id-input').value;
+    if (!pautaId) return;
+
+    fetch(`/sindico/pautas/${pautaId}/resultados/`)
+    .then(response => response.json())
+    .then(data => {
+        if (data.error) {
+            alert(data.error);
+            return;
+        }
+
+        const labels = data.resultados.map(r => r.texto);
+        const votos = data.resultados.map(r => r.votos);
+        
+        const bgColors = labels.map(label => {
+            const text = label.toLowerCase();
+            if (text.includes('reprovar') || text.includes('não') || text.includes('nao') || text.includes('contra') || text.includes('rejeitar') || text.includes('discordar')) {
+                return 'rgba(239, 68, 68, 0.85)'; // Vermelho (Tailwind red-500)
+            } else if (text.includes('aprovar') || text.includes('sim') || text.includes('favor') || text.includes('concordar') || text.includes('aceitar')) {
+                return 'rgba(59, 130, 246, 0.85)'; // Azul (Tailwind blue-500)
+            } else {
+                return 'rgba(107, 114, 128, 0.85)'; // Cinza neutro para outros
+            }
+        });
+
+        const ctx = document.getElementById('graficoVotos').getContext('2d');
+        const tituloGrafico = document.getElementById('titulo-grafico');
+        
+        // Atualiza o título HTML
+        tituloGrafico.innerText = `Resultados em Tempo Real: ${data.pauta_titulo}`;
+        tituloGrafico.style.display = 'block';
+        
+        // Destroi o gráfico anterior se existir
+        if (meuGrafico) {
+            meuGrafico.destroy();
+        }
+        
+        // Criação do novo gráfico Chart.js
+        meuGrafico = new Chart(ctx, {
+            type: 'doughnut', 
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: 'Quantidade de Votos',
+                    data: votos,
+                    backgroundColor: bgColors,
+                    borderColor: '#ffffff',
+                    borderWidth: 2
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: {
+                        position: 'bottom',
+                        labels: {
+                            font: {
+                                family: "inherit",
+                                size: 14
+                            },
+                            color: '#475569'
+                        }
+                    }
+                }
+            }
+        });
+
+        // Adiciona listagem de votos por opção e o total de votantes abaixo do gráfico
+        const totalVotos = votos.reduce((acc, curr) => acc + curr, 0);
+        let detalhesHtml = '<ul class="list-group mb-3 shadow-sm" style="border-radius: 10px; overflow: hidden;">';
+        
+        data.resultados.forEach((r, index) => {
+            const cor = bgColors[index];
+            detalhesHtml += `
+                <li class="list-group-item d-flex justify-content-between align-items-center" style="border-left: 5px solid ${cor};">
+                    <span style="font-weight: 600; color: #475569;">${r.texto}</span>
+                    <span class="badge rounded-pill" style="background-color: ${cor}; font-size: 0.95rem; padding: 0.5em 0.8em;">${r.votos} voto(s)</span>
+                </li>`;
+        });
+        
+        detalhesHtml += '</ul>';
+        detalhesHtml += `<p class="text-center fw-bold mt-4 p-3 rounded" style="background-color: #f8fafc; color: #334155; font-size: 1.1rem; border: 1px solid #e2e8f0;">Total de Votantes: <span style="color: #0284c7; font-size: 1.3rem;">${totalVotos}</span></p>`;
+        
+        const detalhesDiv = document.getElementById('detalhes-votos');
+        detalhesDiv.innerHTML = detalhesHtml;
+        detalhesDiv.style.display = 'block';
+
+        let containerTabela = document.getElementById('tabela-votos-aberta');
+        if (!containerTabela) {
+            containerTabela = document.createElement('div');
+            containerTabela.id = 'tabela-votos-aberta';
+            containerTabela.className = 'mt-4';
+            detalhesDiv.parentNode.appendChild(containerTabela);
+        }
+
+        if (data.voto_secreto) {
+            containerTabela.innerHTML = `
+                <div class="alert text-center mt-4 border-0" style="background-color: #fef9c3; color: #854d0e; border-radius: 8px;">
+                    <i class="bi bi-shield-lock-fill me-2 fs-5 align-middle"></i> 
+                    <strong>Votação Secreta</strong><br>A identidade dos eleitores foi ocultada automaticamente para manter o sigilo.
+                </div>
+            `;
+        } else {
+            let tabelaHtml = `
+                <div class="table-responsive mt-3 shadow-sm" style="border-radius: 8px; overflow: hidden; border: 1px solid #e2e8f0;">
+                    <table class="table table-sm table-borderless table-striped text-center align-middle mb-0" style="background-color: rgba(255, 255, 255, 0.5);">
+                        <thead style="background-color: #f8fafc; border-bottom: 2px solid #e2e8f0;">
+                            <tr>
+                                <th class="py-2" style="color: #475569;">Unidade</th>
+                                <th class="py-2" style="color: #475569;">Voto</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+            `;
+            if (data.votos_detalhados && data.votos_detalhados.length > 0) {
+                data.votos_detalhados.forEach(v => {
+                    const bloco = v.bloco ? `${v.bloco} - ` : '';
+                    tabelaHtml += `
+                        <tr>
+                            <td class="fw-bold py-2" style="color: #334155;">${bloco}Apto ${v.apartamento}</td>
+                            <td class="py-2"><span class="badge bg-light text-dark border px-3 py-2">${v.opcao_texto}</span></td>
+                        </tr>
+                    `;
+                });
+            } else {
+                tabelaHtml += `<tr><td colspan="2" class="text-muted py-3">Nenhum voto registrado ainda.</td></tr>`;
+            }
+            tabelaHtml += `</tbody></table></div>`;
+            containerTabela.innerHTML = `<h6 class="mt-4 mb-2 text-center fw-bold" style="color: #334155;"><i class="bi bi-people-fill me-2" style="color: #64748b;"></i>Relação de Votantes (Aberta)</h6>` + tabelaHtml;
+        }
+
+    })
+    .catch(err => alert("Erro ao carregar os dados. Verifique o ID da pauta."));
+}
+</script>
+{% endblock %}

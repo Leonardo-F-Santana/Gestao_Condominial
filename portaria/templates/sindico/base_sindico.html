@@ -106,21 +106,26 @@
                 <a href="{% url 'criar_zelador' %}" class="list-group-item list-group-item-action bg-transparent text-white border-0 py-3 fw-medium">
                     <i class="bi bi-tools me-3 fs-5 align-middle text-info"></i> Equipe de Manutenção
                 </a>
+                <a href="{% url 'sindico_criar_pauta' %}" class="list-group-item list-group-item-action bg-transparent text-white border-0 py-3 fw-medium">
+                    <i class="bi bi-clipboard-data me-3 fs-5 align-middle text-warning"></i> Assembleias e Votações
+                </a>
                 <a href="{% url 'sindico_feedbacks' %}" class="list-group-item list-group-item-action bg-transparent text-white border-0 py-3 fw-medium">
                     <i class="bi bi-chat-left-dots me-3 fs-5 align-middle text-primary"></i> Sugestões e Feedbacks
                 </a>
                 
-                <hr class="border-light border-opacity-10 my-2">
+                <hr class="border-light border-opacity-10 my-3">
                 
-                <a href="{% url 'editar_perfil_sindico' %}" class="list-group-item list-group-item-action bg-transparent text-white border-0 py-3 fw-medium">
-                    <i class="bi bi-person me-3 fs-5 align-middle text-secondary"></i> Editar Perfil
-                </a>
-                <form action="{% url 'logout' %}" method="post" class="m-0 p-0">
-                    {% csrf_token %}
-                    <button type="submit" class="list-group-item list-group-item-action bg-transparent border-0 py-3 w-100 text-start fw-bold text-red-300">
-                        <i class="bi bi-power me-3 fs-5 align-middle"></i> Sair do Sistema
-                    </button>
-                </form>
+                <div class="d-flex justify-content-center gap-3 px-3 mb-4 mt-2">
+                    <a href="{% url 'editar_perfil_sindico' %}" class="btn btn-outline-secondary btn-sm rounded-pill px-4 text-white">
+                        <i class="bi bi-person"></i> Perfil
+                    </a>
+                    <form action="{% url 'logout' %}" method="post" class="m-0 p-0">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-outline-danger btn-sm rounded-pill px-4">
+                            <i class="bi bi-box-arrow-right"></i> Sair
+                        </button>
+                    </form>
+                </div>
             </div>
         </div>
     </div>

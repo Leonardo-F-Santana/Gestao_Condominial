@@ -113,6 +113,19 @@
             <span class="small fw-bold text-dark lh-sm">Central de<br>Documentos</span>
         </a>
     </div>
+    <div class="col-6">
+        <a href="{% url 'morador_pautas_lista' %}" class="text-decoration-none d-flex align-items-center p-2 rounded-4 shadow-sm bg-white h-100 card-animate delay-6" style="border: 1px solid rgba(0,0,0,0.05); transition: transform 0.2s;">
+            <div class="position-relative d-flex align-items-center justify-content-center rounded-3 me-2" style="width: 40px; height: 40px; background-color: rgba(var(--bs-warning-rgb), 0.1); color: var(--bs-warning); font-size: 1.2rem;">
+                <i class="bi bi-ui-checks"></i>
+                {% if votacoes_pendentes_count > 0 %}
+                <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style="font-size: 0.65rem;">
+                    {{ votacoes_pendentes_count }}
+                </span>
+                {% endif %}
+            </div>
+            <span class="small fw-bold text-dark lh-sm">Assembleias &<br>Votações</span>
+        </a>
+    </div>
 </div>
 
 

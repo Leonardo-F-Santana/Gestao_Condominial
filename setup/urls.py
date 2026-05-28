@@ -382,3 +382,15 @@ urlpatterns += [
     re_path(r'^img/(?P<path>.*)$', static_serve, {'document_root': settings.BASE_DIR / 'img'}),
 
 ]
+
+# ----------------------------------------------------
+# NOVO MÓDULO: VOTAÇÃO ONLINE / ASSEMBLEIA DIGITAL
+# ----------------------------------------------------
+from portaria import views as portaria_views
+
+urlpatterns += [
+    path('sindico/pautas/nova/', portaria_views.sindico_criar_pauta, name='sindico_criar_pauta'),
+    path('sindico/pautas/<int:pauta_id>/resultados/', portaria_views.sindico_resultados_pauta, name='sindico_resultados_pauta'),
+    path('morador/pautas/', portaria_views.morador_pautas_lista, name='morador_pautas_lista'),
+    path('morador/pautas/<int:pauta_id>/votar/', portaria_views.morador_votar_pauta, name='morador_votar_pauta'),
+]

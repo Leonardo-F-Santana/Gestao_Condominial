@@ -1579,3 +1579,201 @@ def remover_subscricao(request):
 
     return JsonResponse({'status': 'erro', 'mensagem': 'Requisição inválida.'}, status=400)
 
+# ----------------------------------------------------
+# NOVO MÓDULO: VOTAÇÃO ONLINE / ASSEMBLEIA DIGITAL
+# ----------------------------------------------------
+from django.db import IntegrityError
+from django.http import JsonResponse
+from .models import Pauta, Opcao, Voto
+from portaria.views_sindico import get_condominio_ativo
+
+@login_required
+def sindico_criar_pauta(request):
+    if request.user.tipo_usuario != 'sindico':
+        messages.error(request, "Sem permissão.")
+        return redirect('home')
+        
+    cond = get_condominio_ativo(request)
+    if not cond:
+        messages.error(request, "Condomínio não encontrado.")
+        return redirect('sindico_home')
+
+    if request.method == 'POST':
+        titulo = request.POST.get('titulo')
+        descricao = request.POST.get('descricao')
+        data_inicio = request.POST.get('data_inicio')
+        data_fim = request.POST.get('data_fim')
+        
+        opcoes = request.POST.getlist('opcoes[]')
+        opcoes = [opt.strip() for opt in opcoes if opt.strip()]
+
+        if not (titulo and descricao and data_inicio and data_fim and len(opcoes) >= 2):
+            messages.error(request, "Preencha todos os campos e adicione pelo menos 2 opções.")
+        else:
+            voto_secreto = request.POST.get('voto_secreto') == 'on'
+            try:
+                from django.db import transaction
+                with transaction.atomic():
+                    pauta = Pauta.objects.create(
+                        condominio=cond,
+                        titulo=titulo,
+                        descricao=descricao,
+                        data_inicio=data_inicio,
+                        data_fim=data_fim,
+                        voto_secreto=voto_secreto
+                    )
+                    for texto_opcao in opcoes:
+                        Opcao.objects.create(pauta=pauta, texto=texto_opcao)
+
+                # Dispara notificações push aos moradores do condomínio
+                try:
+                    from django.urls import reverse
+                    url_pautas = reverse('morador_pautas_lista')
+                    moradores_notificar = Morador.objects.filter(condominio=cond, usuario__isnull=False)
+                    for m in moradores_notificar:
+                        disparar_push_individual(
+                            usuario=m.usuario,
+                            titulo="Nova Assembleia Digital",
+                            mensagem=f"Votação aberta: {pauta.titulo}",
+                            link=url_pautas
+                        )
+                except Exception as ex:
+                    print("Erro ao disparar push:", ex)
+
+                messages.success(request, "Pauta criada com sucesso!")
+                return redirect('sindico_criar_pauta')
+            except Exception as e:
+                messages.error(request, f"Erro ao criar pauta: {str(e)}")
+
+    agora = timezone.now()
+    pautas_todas = Pauta.objects.filter(condominio=cond).order_by('-data_inicio')
+    pautas_encerradas = pautas_todas.filter(data_fim__lt=agora)
+    return render(request, 'sindico/criar_pauta.html', {
+        'condominio_atual': cond, 
+        'condominio': cond,
+        'pautas': pautas_todas,
+        'pautas_encerradas': pautas_encerradas
+    })
+
+@login_required
+def sindico_resultados_pauta(request, pauta_id):
+    if request.user.tipo_usuario != 'sindico':
+        return JsonResponse({'error': 'Sem permissão'}, status=403)
+        
+    pauta = get_object_or_404(Pauta, id=pauta_id, condominio=get_condominio_ativo(request))
+    
+    resultados = []
+    opcoes = pauta.opcoes.all()
+    
+    # Contagem de votos por opção
+    for opcao in opcoes:
+        resultados.append({
+            'opcao_id': opcao.id,
+            'texto': opcao.texto,
+            'votos': opcao.votos.count()
+        })
+        
+    votos_detalhados = []
+    if not pauta.voto_secreto:
+        for voto in pauta.votos.select_related('opcao_escolhida').all():
+            votos_detalhados.append({
+                'bloco': voto.bloco,
+                'apartamento': voto.apartamento,
+                'opcao_texto': voto.opcao_escolhida.texto
+            })
+
+    return JsonResponse({
+        'pauta_titulo': pauta.titulo,
+        'voto_secreto': pauta.voto_secreto,
+        'resultados': resultados,
+        'votos_detalhados': votos_detalhados
+    })
+
+@login_required
+def morador_pautas_lista(request):
+    try:
+        morador = request.user.morador
+    except AttributeError:
+        messages.error(request, "Acesso restrito a moradores.")
+        return redirect('home')
+        
+    condominio = morador.condominio
+    pautas = Pauta.objects.filter(condominio=condominio).order_by('-data_inicio')
+    
+    now = timezone.now()
+    pautas_ativas = []
+    pautas_encerradas = []
+    pautas_agendadas = []
+    
+    for pauta in pautas:
+        # Verifica se o apartamento do morador já votou nesta pauta
+        ja_votou = Voto.objects.filter(
+            pauta=pauta, 
+            bloco=morador.bloco, 
+            apartamento=morador.apartamento
+        ).exists()
+        
+        pauta.ja_votou = ja_votou
+        
+        if now < pauta.data_inicio:
+            pautas_agendadas.append(pauta)
+        elif now > pauta.data_fim:
+            # Pauta encerrada: morador pode ver os resultados
+            pauta.resultados = []
+            for opcao in pauta.opcoes.all():
+                pauta.resultados.append({
+                    'texto': opcao.texto,
+                    'votos': opcao.votos.count()
+                })
+            pautas_encerradas.append(pauta)
+        else:
+            pautas_ativas.append(pauta)
+            
+    context = {
+        'morador': morador,
+        'pautas_ativas': pautas_ativas,
+        'pautas_encerradas': pautas_encerradas,
+        'pautas_agendadas': pautas_agendadas
+    }
+    
+    return render(request, 'morador/pautas_lista.html', context)
+
+@login_required
+def morador_votar_pauta(request, pauta_id):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'Método não permitido'}, status=405)
+        
+    try:
+        morador = request.user.morador
+    except AttributeError:
+        return JsonResponse({'error': 'Apenas moradores podem votar.'}, status=403)
+        
+    pauta = get_object_or_404(Pauta, id=pauta_id, condominio=morador.condominio)
+    opcao_id = request.POST.get('opcao_id')
+    
+    if not opcao_id:
+        return JsonResponse({'error': 'Nenhuma opção selecionada.'}, status=400)
+        
+    opcao = get_object_or_404(Opcao, id=opcao_id, pauta=pauta)
+    now = timezone.now()
+    
+    # Lazy Check: Validação do prazo da pauta
+    if now < pauta.data_inicio or now > pauta.data_fim:
+        return JsonResponse({'error': 'Votação fora do período permitido.'}, status=400)
+        
+    # Voto Único e Isolamento da Unidade Física
+    ja_votou = Voto.objects.filter(pauta=pauta, bloco=morador.bloco, apartamento=morador.apartamento).exists()
+    if ja_votou:
+        return JsonResponse({'error': 'A sua unidade já registrou um voto nesta pauta.'}, status=403)
+        
+    try:
+        Voto.objects.create(
+            pauta=pauta,
+            morador=morador,
+            opcao_escolhida=opcao,
+            bloco=morador.bloco,
+            apartamento=morador.apartamento
+        )
+        return JsonResponse({'success': True, 'message': 'Voto registrado com sucesso!'})
+    except IntegrityError:
+        return JsonResponse({'error': 'Ocorreu um erro ao processar o seu voto. (Restrição de unidade)'}, status=403)
