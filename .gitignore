@@ -30,3 +30,25 @@ rodar o sistema com servidor interno
 Rotina de testes!
 Db Leonardo - Ls171206.txt
 Db Leonardo - Ls171206
+
+# Chaves e Segredos
+*.pem
+vapid.txt
+Vaipd\ key.txt
+gen_vapid.py
+
+# Dados de Usuários e Uploads
+media/
+*.csv
+
+# Logs de Erro
+*.log
+*error.txt
+crash_log.txt
+sys_error.txt
+check_err.txt
+
+# Ambientes e Caches
+__pycache__/
+staticcollect/
+staticfiles/
