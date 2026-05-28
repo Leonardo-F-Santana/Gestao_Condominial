@@ -1,54 +1,48 @@
 # --- Segurança (O MAIS IMPORTANTE) ---
 .env
 .env.local
-
-# --- Arquivos do Sistema Operacional (Lixo) ---
-.DS_Store
-Thumbs.db
-
-# --- Python e Django (Lixo) ---
-*.pyc
-__pycache__/
-db.sqlite3
-*.log
-
-# --- Ambiente Virtual (Pesado demais pra subir) ---
-venv/
-env/
-.venv/
-
-# --- VS Code (Configurações locais suas) ---
-.vscode/
-.agent/ 
-
-# --- Arquivos específicos do projeto ---
-Atualizacao_Site_pythonAnywhere
-Correcoes_para_fazer
-img gestao
-img gestao.psd
-rodar o sistema com servidor interno
-Rotina de testes!
-Db Leonardo - Ls171206.txt
-Db Leonardo - Ls171206
-
-# Chaves e Segredos
 *.pem
 vapid.txt
 Vaipd\ key.txt
 gen_vapid.py
 
-# Dados de Usuários e Uploads
+# --- Dados de Usuários e LGPD ---
 media/
 *.csv
 
-# Logs de Erro
+# --- Arquivos do Sistema Operacional (Lixo) ---
+.DS_Store
+Thumbs.db
+
+# --- Python e Django (Caches e Logs) ---
+*.pyc
+__pycache__/
+db.sqlite3
 *.log
 *error.txt
 crash_log.txt
 sys_error.txt
 check_err.txt
 
-# Ambientes e Caches
-__pycache__/
+# --- Ambiente Virtual (Pesado demais pra subir) ---
+venv/
+env/
+.venv/
+
+# --- VS Code (Configurações locais) ---
+.vscode/
+.agent/ 
+
+# --- Arquivos Estáticos Compilados (Gerados no Servidor) ---
 staticcollect/
 staticfiles/
+
+# --- Arquivos Específicos e Notas do Projeto ---
+Atualizacao_Site_pythonAnywhere*
+Correcoes_para_fazer*
+img gestao*
+rodar o sistema com servidor interno*
+Rotina de testes*
+Db Leonardo - Ls171206*
+diff_*.txt
+list_m*.txt
