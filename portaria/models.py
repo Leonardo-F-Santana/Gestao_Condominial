@@ -191,7 +191,9 @@ class Morador(models.Model):
 
         ('APROVADO', 'Aprovado'),
 
-        ('RECUSADO', 'Recusado/Inativo'),
+        ('RECUSADO', 'Recusado'),
+
+        ('INATIVO', 'Inativo'),
 
     ]
 

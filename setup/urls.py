@@ -132,7 +132,7 @@ from portaria.views_sindico import (
 
     excluir_aviso_sindico,
 
-    resetar_senha_morador,
+    sindico_enviar_reset_senha,
 
     dashboard_condominio,
 
@@ -316,7 +316,7 @@ urlpatterns = [
 
     path('sindico/moradores/<int:id>/excluir/', sindico_morador_excluir, name='sindico_morador_excluir'),
 
-    path('sindico/moradores/<int:morador_id>/resetar-senha/', resetar_senha_morador, name='sindico_resetar_senha'),
+    path('sindico/moradores/<int:morador_id>/resetar-senha/', sindico_enviar_reset_senha, name='sindico_resetar_senha'),
 
     path('sindico/solicitacoes/', solicitacoes_sindico, name='sindico_solicitacoes'),
 

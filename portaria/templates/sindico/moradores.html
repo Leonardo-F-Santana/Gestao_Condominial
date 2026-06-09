@@ -79,6 +79,8 @@ function copiarLink() {
                         <span class="badge bg-warning text-dark px-2 rounded-pill"><i class="bi bi-hourglass-split"></i> Aguardando</span>
                     {% elif m.status_aprovacao == 'RECUSADO' %}
                         <span class="badge bg-danger px-2 rounded-pill"><i class="bi bi-x-circle"></i> Recusado</span>
+                    {% elif m.status_aprovacao == 'INATIVO' %}
+                        <span class="badge bg-secondary px-2 rounded-pill"><i class="bi bi-person-dash"></i> Inativo</span>
                     {% endif %}
                 </div>
                 <div class="list-row-sub">
@@ -159,14 +161,12 @@ function copiarLink() {
                                 <i class="bi bi-person"></i> Login: <strong>{{ m.usuario.username }}</strong>
                             </p>
                             {% endif %}
-                            <div class="mb-2">
-                                <label class="form-label">Nova Senha</label>
-                                <input type="text" name="nova_senha" class="form-control" placeholder="Mínimo 6 caracteres" required>
-                            </div>
                         </div>
                         <div class="modal-footer">
                             <button type="button" class="btn-exec-outline" data-bs-dismiss="modal">Cancelar</button>
-                            <button type="submit" class="btn-exec">Salvar</button>
+                            <button type="submit" class="btn-exec">
+                                <i class="bi bi-envelope"></i> Enviar Link de Redefinição
+                            </button>
                         </div>
                     </form>
                 </div>
@@ -192,8 +192,8 @@ function copiarLink() {
                             </div>
                             <div class="row mb-3">
                                 <div class="col-6">
-                                    <label class="form-label">Email</label>
-                                    <input type="email" name="email" class="form-control" value="{{ m.email|default:'' }}">
+                                    <label class="form-label">Email <small class="text-muted">(LGPD)</small></label>
+                                    <input type="email" name="email" class="form-control" value="{{ m.email|default:'' }}" readonly title="Campo protegido">
                                 </div>
                                 <div class="col-6">
                                     <label class="form-label">Telefone</label>

@@ -564,17 +564,11 @@ def sindico_morador_editar(request, id):
 
     morador.telefone = request.POST.get('telefone', morador.telefone).strip()
 
-    morador.email = request.POST.get('email', morador.email).strip()
-
     if morador.usuario:
 
         if morador.nome:
 
             morador.usuario.first_name = morador.nome.split()[0]
-
-        if morador.email:
-
-            morador.usuario.email = morador.email
 
         morador.usuario.save()
 
@@ -604,19 +598,25 @@ def sindico_morador_excluir(request, id):
 
     if morador.usuario:
 
-        morador.usuario.delete()
+        morador.usuario.is_active = False
 
-    morador.delete()
+        morador.usuario.save()
 
-    messages.success(request, f"Morador '{nome}' excluído com sucesso!")
+    morador.status_aprovacao = 'INATIVO'
+
+    morador.save()
+
+    messages.success(request, f"O acesso de '{nome}' foi revogado e arquivado com sucesso (Soft Delete).")
 
     return redirect('sindico_moradores')
 
+from django.contrib.auth.forms import PasswordResetForm
+
+from django.contrib.auth.tokens import default_token_generator
+
 @login_required
 
-def resetar_senha_morador(request, morador_id):
-
-    pass
+def sindico_enviar_reset_senha(request, morador_id):
 
     if not is_sindico(request.user) or request.method != 'POST':
 
@@ -630,29 +630,15 @@ def resetar_senha_morador(request, morador_id):
 
     morador = get_object_or_404(Morador, id=morador_id, condominio=condominio)
 
-    nova_senha = request.POST.get('nova_senha', '').strip()
+    if not morador.email:
 
-    if not nova_senha or len(nova_senha) < 6:
-
-        messages.error(request, "A senha deve ter pelo menos 6 caracteres.")
+        messages.error(request, f"O morador {morador.nome} não possui um e-mail cadastrado.")
 
         return redirect('sindico_moradores')
 
-    if morador.usuario:
+    if not morador.usuario:
 
-        morador.usuario.set_password(nova_senha)
-
-        morador.usuario.save()
-
-        messages.success(request, f"Senha de '{morador.nome}' alterada com sucesso!")
-
-    else:
-
-        username = request.POST.get('username', '').strip()
-
-        if not username:
-
-            username = f"morador_{morador.id}"
+        username = request.POST.get('username', '').strip() or f"morador_{morador.id}"
 
         if User.objects.filter(username=username).exists():
 
@@ -664,23 +650,43 @@ def resetar_senha_morador(request, morador_id):
 
             username=username,
 
-            password=nova_senha,
-
             first_name=morador.nome.split()[0] if morador.nome else '',
 
-            email=morador.email or '',
+            email=morador.email,
 
-            tipo_usuario='morador',
-
-            condominio=condominio
+            tipo_usuario='morador'
 
         )
+
+        user_obj.condominios.add(condominio)
+
+        user_obj.set_unusable_password()
+
+        user_obj.save()
 
         morador.usuario = user_obj
 
         morador.save()
 
-        messages.success(request, f"Conta criada para '{morador.nome}' com login: {username}")
+    form = PasswordResetForm({'email': morador.email})
+
+    if form.is_valid():
+
+        form.save(
+
+            request=request,
+
+            use_https=request.is_secure(),
+
+            email_template_name='registration/password_reset_email.html',
+
+            subject_template_name='registration/password_reset_subject.txt',
+
+            token_generator=default_token_generator,
+
+        )
+
+        messages.success(request, f"Link de redefinição de senha enviado para {morador.email}.")
 
     return redirect('sindico_moradores')
 
