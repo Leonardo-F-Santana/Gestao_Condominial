@@ -610,7 +610,9 @@ def liberar_acesso_reserva(request, reserva_id):
 
         return redirect('login')
 
-    reserva = get_object_or_404(Reserva, id=reserva_id)
+    cond = get_condominio_porteiro(request.user)
+
+    reserva = get_object_or_404(Reserva, id=reserva_id, area__condominio=cond)
 
     if request.method == 'POST':
 
@@ -672,7 +674,10 @@ def mensagens_portaria(request):
 
             User = get_user_model()
 
-            destinatario = User.objects.get(id=dest_id)
+            destinatario = get_object_or_404(User, id=dest_id)
+            if cond and destinatario not in cond.usuarios.all() and destinatario.tipo_usuario != 'admin':
+                messages.error(request, "Destinatário inválido.")
+                return redirect('mensagens_portaria')
 
             Mensagem.objects.create(
 
@@ -756,9 +761,9 @@ def registrar_visitante(request):
 
         morador_id = request.POST.get('morador_responsavel')
 
-        morador = Morador.objects.get(id=morador_id) if morador_id else None
-
         cond = get_condominio_porteiro(request.user)
+
+        morador = get_object_or_404(Morador, id=morador_id, condominio=cond) if morador_id else None
 
         condominio_registro = (morador.condominio if morador and morador.condominio else cond)
 
@@ -808,7 +813,9 @@ def registrar_visitante(request):
 
 def registrar_saida(request, id_visitante):
 
-    visitante = get_object_or_404(Visitante, id=id_visitante)
+    cond = get_condominio_porteiro(request.user)
+
+    visitante = get_object_or_404(Visitante, id=id_visitante, condominio=cond)
 
     visitante.horario_saida = timezone.now()
 
@@ -844,9 +851,9 @@ def registrar_encomenda(request):
 
         if morador_id:
 
-            morador = Morador.objects.get(id=morador_id)
+            cond = get_condominio_porteiro(request.user)
 
-            cond = morador.condominio or get_condominio_porteiro(request.user)
+            morador = get_object_or_404(Morador, id=morador_id, condominio=cond)
 
             Encomenda.objects.create(
 
@@ -892,7 +899,9 @@ def confirmar_entrega(request, id_encomenda):
 
     if request.method == 'POST':
 
-        enc = get_object_or_404(Encomenda, id=id_encomenda)
+        cond = get_condominio_porteiro(request.user)
+
+        enc = get_object_or_404(Encomenda, id=id_encomenda, condominio=cond)
 
         enc.entregue = True
 
@@ -914,7 +923,9 @@ def confirmar_entrega(request, id_encomenda):
 
 def marcar_notificado(request, id_encomenda):
 
-    enc = get_object_or_404(Encomenda, id=id_encomenda)
+    cond = get_condominio_porteiro(request.user)
+
+    enc = get_object_or_404(Encomenda, id=id_encomenda, condominio=cond)
 
     enc.notificado = True
 
@@ -998,9 +1009,11 @@ def registrar_solicitacao(request):
 
         morador_id = request.POST.get('morador_solicitacao')
 
-        morador = Morador.objects.get(id=morador_id) if morador_id else None
+        cond = get_condominio_porteiro(request.user)
 
-        cond = (morador.condominio if morador and morador.condominio else get_condominio_porteiro(request.user))
+        morador = get_object_or_404(Morador, id=morador_id, condominio=cond) if morador_id else None
+
+        cond = (morador.condominio if morador and morador.condominio else cond)
 
         solicitacao = Solicitacao.objects.create(
 
@@ -1347,7 +1360,7 @@ def api_sync_offline(request):
 
             if v.get('morador_id'):
 
-                morador = Morador.objects.get(id=v['morador_id'])
+                morador = get_object_or_404(Morador, id=v['morador_id'], condominio=cond)
 
             condominio_reg = (morador.condominio if morador and morador.condominio else cond)
 
@@ -1383,7 +1396,7 @@ def api_sync_offline(request):
 
         try:
 
-            morador = Morador.objects.get(id=e['morador_id'])
+            morador = get_object_or_404(Morador, id=e['morador_id'], condominio=cond)
 
             condominio_reg = morador.condominio or cond
 
@@ -1415,7 +1428,7 @@ def api_sync_offline(request):
 
             if s.get('morador_id'):
 
-                morador = Morador.objects.get(id=s['morador_id'])
+                morador = get_object_or_404(Morador, id=s['morador_id'], condominio=cond)
 
             solicitacao = Solicitacao.objects.create(
 
