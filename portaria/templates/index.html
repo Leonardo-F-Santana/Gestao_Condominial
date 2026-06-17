@@ -451,6 +451,21 @@
                                                                 <p class="mb-1">Reserva de:</p>
                                                                 <h5 class="fw-bold">{{ reserva.morador.nome }} — {{ reserva.morador.bloco }}-{{ reserva.morador.apartamento }}</h5>
                                                                 <p class="text-muted">{{ reserva.data|date:"d/m/Y" }} | {{ reserva.horario_inicio|time:"H:i" }} - {{ reserva.horario_fim|time:"H:i" }}</p>
+                                                                
+                                                                {% if reserva.lista_convidados %}
+                                                                <!-- Bloco do Checklist de Convidados na Portaria -->
+                                                                <div class="card mt-3 mb-3 border-secondary shadow-sm">
+                                                                    <div class="card-header bg-light py-2">
+                                                                        <h6 class="mb-0 small fw-bold">Lista de Convidados (Checklist)</h6>
+                                                                    </div>
+                                                                    <div class="card-body p-0" style="max-height: 200px; overflow-y: auto;">
+                                                                        <ul class="list-group list-group-flush lista-convidados-dinamica" data-convidados="{{ reserva.lista_convidados }}">
+                                                                            <!-- Populado via JS -->
+                                                                        </ul>
+                                                                    </div>
+                                                                </div>
+                                                                {% endif %}
+
                                                                 <hr>
                                                                 <div class="mb-3">
                                                                     <label class="fw-bold">Nome Completo <span class="text-danger">*</span></label>
@@ -620,6 +635,50 @@
         
         
         console.log('✅ Polling AJAX ativo - atualizando a cada 30s (recursivo)');
+
+        // Lógica para renderizar os checklists de convidados nas modais
+        document.querySelectorAll(".lista-convidados-dinamica").forEach(function(ul) {
+            const convidadosStr = ul.getAttribute("data-convidados");
+            if (convidadosStr) {
+                const convidados = convidadosStr.split(",").map(n => n.trim()).filter(n => n !== "");
+                convidados.forEach((nome, index) => {
+                    const li = document.createElement("li");
+                    li.className = "list-group-item d-flex align-items-center gap-2 py-1";
+                    li.style.transition = "all 0.2s ease-in-out";
+                    
+                    const uniqueId = "conv_" + Math.random().toString(36).substr(2, 9);
+                    
+                    const checkbox = document.createElement("input");
+                    checkbox.type = "checkbox";
+                    checkbox.id = uniqueId;
+                    checkbox.className = "form-check-input mt-0";
+                    checkbox.style.cursor = "pointer";
+                    
+                    const label = document.createElement("label");
+                    label.htmlFor = uniqueId;
+                    label.textContent = nome;
+                    label.className = "mb-0 w-100";
+                    label.style.cursor = "pointer";
+                    
+                    li.appendChild(checkbox);
+                    li.appendChild(label);
+                    
+                    checkbox.addEventListener("change", function() {
+                        if (this.checked) {
+                            li.style.textDecoration = "line-through";
+                            li.style.opacity = "0.5";
+                            li.style.backgroundColor = "#e9ecef";
+                        } else {
+                            li.style.textDecoration = "none";
+                            li.style.opacity = "1";
+                            li.style.backgroundColor = "transparent";
+                        }
+                    });
+                    
+                    ul.appendChild(li);
+                });
+            }
+        });
     });
 </script>
 {% endblock %}

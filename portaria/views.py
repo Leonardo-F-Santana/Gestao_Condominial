@@ -1790,3 +1790,10 @@ def morador_votar_pauta(request, pauta_id):
         return JsonResponse({'success': True, 'message': 'Voto registrado com sucesso!'})
     except IntegrityError:
         return JsonResponse({'error': 'Ocorreu um erro ao processar o seu voto. (Restrição de unidade)'}, status=403)
+
+# ----------------------------------------------------
+# PÁGINA PÚBLICA DE CONVITE (ROTA WPP)
+# ----------------------------------------------------
+def convite_rota(request, reserva_id):
+    reserva = get_object_or_404(Reserva, id=reserva_id)
+    return render(request, 'convite_rota.html', {'reserva': reserva})

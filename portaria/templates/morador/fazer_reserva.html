@@ -53,6 +53,37 @@
                 <label class="form-label fw-semibold small text-muted">Observações</label>
                 <textarea name="observacoes" class="form-control textarea-rounded-14" rows="2" placeholder="Informações adicionais (opcional)"></textarea>
             </div>
+            
+            <!-- Container para o campo de Convidados (Tags/Chips) -->
+            <div class="mb-3">
+                <label class="form-label fw-semibold small text-muted">Lista de Convidados</label>
+                <div id="chips_container" class="chips-container" style="border: 1px solid #ced4da; padding: 5px; border-radius: 4px; min-height: 42px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; background-color: #fff;">
+                    <input type="text" id="convidado_input" placeholder="Digite o nome e aperte Enter ou vírgula" style="border: none; outline: none; flex-grow: 1; min-width: 200px; padding: 5px; background: transparent;">
+                </div>
+                <input type="hidden" name="lista_convidados" id="id_lista_convidados" value="{{ form.instance.lista_convidados|default:'' }}">
+            </div>
+
+            <style>
+                .chip {
+                    background-color: #e9ecef;
+                    border-radius: 16px;
+                    padding: 4px 12px;
+                    font-size: 14px;
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 8px;
+                    color: #495057;
+                }
+                .chip .chip-remove {
+                    cursor: pointer;
+                    font-weight: bold;
+                    color: #adb5bd;
+                    transition: color 0.2s;
+                }
+                .chip .chip-remove:hover {
+                    color: #dc3545;
+                }
+            </style>
             <button type="submit" id="btnSubmit" class="btn btn-gradient w-100">
                 <i class="bi bi-calendar-check me-2"></i> Solicitar Reserva
             </button>
@@ -120,6 +151,49 @@
             this.style.borderColor = 'var(--success)';
         }
     });
+
+    // Lógica para os chips de convidados
+    const convidadoInput = document.getElementById("convidado_input");
+    const hiddenInput = document.getElementById("id_lista_convidados");
+    const chipsContainer = document.getElementById("chips_container");
+    
+    let tags = hiddenInput.value ? hiddenInput.value.split(",").map(tag => tag.trim()).filter(tag => tag !== "") : [];
+
+    function renderChips() {
+        document.querySelectorAll(".chip").forEach(el => el.remove());
+        tags.forEach((tag, index) => {
+            const chip = document.createElement("div");
+            chip.className = "chip";
+            chip.innerHTML = `<span>${tag}</span> <span class="chip-remove" data-index="${index}">&times;</span>`;
+            chipsContainer.insertBefore(chip, convidadoInput);
+        });
+        hiddenInput.value = tags.join(", ");
+    }
+
+    function addTag(e) {
+        if (e.key === "Enter" || e.key === ",") {
+            e.preventDefault();
+            const value = convidadoInput.value.trim().replace(/,/g, "");
+            if (value && !tags.includes(value)) {
+                tags.push(value);
+                convidadoInput.value = "";
+                renderChips();
+            } else {
+                convidadoInput.value = "";
+            }
+        }
+    }
+
+    chipsContainer.addEventListener("click", function(e) {
+        if (e.target.classList.contains("chip-remove")) {
+            const index = e.target.getAttribute("data-index");
+            tags.splice(index, 1);
+            renderChips();
+        }
+    });
+
+    convidadoInput.addEventListener("keydown", addTag);
+    renderChips();
 
     document.getElementById('formReserva').addEventListener('submit', function(e) {
         if (datasOcupadas.includes(inputData.value)) {

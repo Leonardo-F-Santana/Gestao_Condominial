@@ -393,4 +393,7 @@ urlpatterns += [
     path('sindico/pautas/<int:pauta_id>/resultados/', portaria_views.sindico_resultados_pauta, name='sindico_resultados_pauta'),
     path('morador/pautas/', portaria_views.morador_pautas_lista, name='morador_pautas_lista'),
     path('morador/pautas/<int:pauta_id>/votar/', portaria_views.morador_votar_pauta, name='morador_votar_pauta'),
+
+    # Link Público de Convite/Rota
+    path('convite/<int:reserva_id>/', portaria_views.convite_rota, name='convite_rota'),
 ]

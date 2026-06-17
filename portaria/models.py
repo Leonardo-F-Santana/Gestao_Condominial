@@ -563,6 +563,13 @@ class Reserva(models.Model):
 
     observacoes = models.TextField(blank=True, verbose_name="Observações")
 
+    lista_convidados = models.TextField(
+        blank=True, 
+        null=True, 
+        verbose_name="Lista de Convidados",
+        help_text="Nomes dos convidados separados por vírgula."
+    )
+
     motivo_recusa = models.TextField(blank=True, verbose_name="Motivo da Recusa")
 
     data_criacao = models.DateTimeField(auto_now_add=True, verbose_name="Data do Pedido")
