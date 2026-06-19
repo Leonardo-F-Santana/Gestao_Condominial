@@ -100,7 +100,9 @@ from portaria.views_morador import (
 
     atualizar_preferencia_push,
 
-    feedback_morador
+    feedback_morador,
+    
+    editar_lista_convidados
 
 )
 
@@ -283,6 +285,8 @@ urlpatterns = [
     path('morador/reservas/nova/<int:area_id>/', fazer_reserva, name='morador_fazer_reserva'),
 
     path('morador/reservas/<int:reserva_id>/cancelar/', cancelar_reserva, name='morador_cancelar_reserva'),
+    
+    path('morador/reservas/<int:reserva_id>/editar-convidados/', editar_lista_convidados, name='morador_editar_convidados'),
 
     path('morador/ocorrencias/', ocorrencias, name='morador_ocorrencias'),
 

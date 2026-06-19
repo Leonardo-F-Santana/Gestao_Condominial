@@ -9,7 +9,8 @@ from django.contrib import messages
 from django.core.paginator import Paginator
 
 from django.utils import timezone
-
+from django.db import transaction
+from datetime import datetime
 from django.conf import settings
 
 from .models import (
@@ -686,12 +687,20 @@ def fazer_reserva(request, area_id):
         data = request.POST.get('data')
 
         observacoes = request.POST.get('observacoes', '')
+        
+        lista_convidados = request.POST.get('lista_convidados', '')
 
         if data:
-
-            from django.db import transaction
-
             with transaction.atomic():
+                
+                # Regra de Segurança: Trava temporal para lista de convidados
+                try:
+                    data_obj = datetime.strptime(data, "%Y-%m-%d").date()
+                    if data_obj <= timezone.now().date() and lista_convidados:
+                        messages.error(request, "Não é possível adicionar convidados para eventos de hoje ou do passado.")
+                        return redirect('morador_fazer_reserva', area_id=area.id)
+                except ValueError:
+                    pass
 
                 conflito = Reserva.objects.select_for_update().filter(
 
@@ -722,6 +731,8 @@ def fazer_reserva(request, area_id):
                         horario_fim=area.horario_fechamento,
 
                         observacoes=observacoes,
+                        
+                        lista_convidados=lista_convidados,
 
                     )
 
@@ -869,6 +880,28 @@ def cancelar_reserva(request, reserva_id):
 
         messages.error(request, 'Só é possível cancelar reservas pendentes.')
 
+    return redirect('morador_reservas')
+
+@morador_required
+def editar_lista_convidados(request, reserva_id):
+    morador = request.morador
+    reserva = get_object_or_404(Reserva, id=reserva_id, morador=morador)
+
+    if request.method == 'POST':
+        lista_convidados = request.POST.get('lista_convidados', '')
+        
+        from django.utils import timezone
+        import datetime
+        
+        # Validar data
+        if reserva.data <= timezone.now().date():
+            messages.error(request, 'A lista de convidados foi bloqueada para edição pois o evento é hoje ou já ocorreu.')
+            return redirect('morador_reservas')
+            
+        reserva.lista_convidados = lista_convidados
+        reserva.save()
+        messages.success(request, 'Lista de convidados atualizada com sucesso.')
+        
     return redirect('morador_reservas')
 
 @morador_required

@@ -101,6 +101,22 @@
                         </div>
                         {% endif %}
 
+                        {% if r.lista_convidados %}
+                        <div class="mb-3 border border-info rounded p-3 bg-info bg-opacity-10">
+                            <label class="form-label label-uppercase-sm text-info fw-bold"><i class="bi bi-clipboard-list"></i> Lista de Convidados (Auditoria)</label>
+                            <div class="txt-085 text-secondary mb-2" style="font-size: 0.75rem;">Modo visualização.</div>
+                            <div class="mt-2 d-flex flex-wrap gap-1" id="sindico_convidados_{{ r.id }}">
+                                <script>
+                                    document.addEventListener("DOMContentLoaded", function() {
+                                        let nomes = "{{ r.lista_convidados }}".split(',').map(n => n.trim()).filter(n => n);
+                                        let html = nomes.map(n => `<span class="badge bg-white text-dark border px-2 py-1"><i class="bi bi-person-check text-success me-1"></i> ${n}</span>`).join('');
+                                        document.getElementById('sindico_convidados_{{ r.id }}').innerHTML = html;
+                                    });
+                                </script>
+                            </div>
+                        </div>
+                        {% endif %}
+
                         {% if r.status == 'PENDENTE' %}
                         <hr>
                         <div class="d-flex gap-2">

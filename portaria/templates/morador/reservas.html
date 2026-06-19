@@ -167,7 +167,52 @@
                     <div class="small">{{ r.data_criacao|date:"d/m/Y H:i" }}</div>
                 </div>
 
-                {% if r.status == 'APROVADA' %}
+                                <hr>
+                <div class="mb-3">
+                    <label class="form-label text-muted small fw-semibold mb-2 label-uppercase-xs"><i class="bi bi-people"></i> LISTA DE CONVIDADOS</label>
+                    
+                    {% now "Y-m-d" as data_hoje %}
+                    {% if r.data|date:"Y-m-d" <= data_hoje %}
+                        <div class="alert alert-secondary py-2 small mb-2">
+                            <i class="bi bi-lock-fill"></i> Lista bloqueada (o evento é hoje ou já ocorreu).
+                        </div>
+                        <div class="p-2 bg-light border rounded">
+                            {{ r.lista_convidados|default:"<em>Nenhum convidado cadastrado.</em>" }}
+                        </div>
+                    {% else %}
+                        <form method="post" action="{% url 'morador_editar_convidados' r.id %}" id="form_convidados_{{ r.id }}">
+                            {% csrf_token %}
+                            <input type="hidden" name="lista_convidados" id="hidden_convidados_{{ r.id }}" value="{{ r.lista_convidados|default_if_none:'' }}">
+                            
+                            <div class="d-flex flex-wrap gap-2 mb-2" id="badge_container_{{ r.id }}">
+                                <!-- Rendering via JS -->
+                            </div>
+
+                            <div class="input-group input-group-sm mb-2">
+                                <input type="text" id="novo_convidado_{{ r.id }}" class="form-control" placeholder="Adicionar convidado...">
+                                <button class="btn btn-outline-primary" type="button" onclick="adicionarConvidado('{{ r.id }}')">
+                                    <i class="bi bi-plus-lg"></i> Add
+                                </button>
+                            </div>
+                            <small class="text-muted d-block mt-1">Digite o nome e clique em Add ou aperte Enter. Suas alterações são salvas automaticamente após adicionar ou remover.</small>
+                            
+                            <script>
+                                document.addEventListener("DOMContentLoaded", function() {
+                                    renderChipsLocal('{{ r.id }}');
+                                    let inp = document.getElementById('novo_convidado_{{ r.id }}');
+                                    inp.addEventListener('keypress', function(e) {
+                                        if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            adicionarConvidado('{{ r.id }}');
+                                        }
+                                    });
+                                });
+                            </script>
+                        </form>
+                    {% endif %}
+                </div>
+
+{% if r.status == 'APROVADA' %}
                 <!-- Botão de Convite WhatsApp -->
                 <div class="mt-4 mb-2">
                     <a href="https://api.whatsapp.com/send?text=Voc%C3%AA%20est%C3%A1%20convidado%20para%20meu%20evento!%20%F0%9F%97%93%EF%B8%8F%20Data:%20{{ r.data|date:'d/m/Y' }}%20%F0%9F%93%8D%20Local:%20{{ r.area.nome }}%20%F0%9F%8F%A2%20Condom%C3%ADnio:%20{{ r.area.condominio.nome }}.%0A%0A%F0%9F%97%BA%EF%B8%8F%20Veja%20o%20local%20e%20escolha%20como%20chegar:%0A{{ request.scheme }}://{{ request.get_host }}{% url 'convite_rota' r.id %}" 
@@ -198,4 +243,64 @@
 </div>
 {% endfor %}
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+function renderChipsLocal(reservaId) {
+    let hiddenInput = document.getElementById('hidden_convidados_' + reservaId);
+    let container = document.getElementById('badge_container_' + reservaId);
+    if(!container) return;
+    
+    let nomes = hiddenInput.value ? hiddenInput.value.split(',').map(n => n.trim()).filter(n => n) : [];
+    container.innerHTML = '';
+    
+    nomes.forEach(nome => {
+        let span = document.createElement('span');
+        span.className = "badge bg-light border text-dark d-flex align-items-center gap-2 p-2";
+        span.innerHTML = `
+            ${nome} 
+            <i class="bi bi-x-circle-fill text-danger" style="cursor:pointer;" onclick="removerConvidado('${reservaId}', '${nome}')"></i>
+        `;
+        container.appendChild(span);
+    });
+}
+
+function adicionarConvidado(reservaId) {
+    let inputNovo = document.getElementById('novo_convidado_' + reservaId);
+    let hiddenInput = document.getElementById('hidden_convidados_' + reservaId);
+    let form = document.getElementById('form_convidados_' + reservaId);
+    
+    let novosNomes = inputNovo.value.split(',').map(n => n.trim()).filter(n => n);
+    if (novosNomes.length > 0) {
+        let nomes = hiddenInput.value ? hiddenInput.value.split(',').map(n => n.trim()).filter(n => n) : [];
+        let added = false;
+        
+        novosNomes.forEach(novoNome => {
+            if (!nomes.includes(novoNome)) {
+                nomes.push(novoNome);
+                added = true;
+            }
+        });
+        
+        if (added) {
+            hiddenInput.value = nomes.join(', ');
+            form.submit();
+        } else {
+            inputNovo.value = '';
+        }
+    }
+}
+
+function removerConvidado(reservaId, nomeRemover) {
+    let hiddenInput = document.getElementById('hidden_convidados_' + reservaId);
+    let form = document.getElementById('form_convidados_' + reservaId);
+    
+    let nomes = hiddenInput.value ? hiddenInput.value.split(',').map(n => n.trim()).filter(n => n) : [];
+    nomes = nomes.filter(n => n !== nomeRemover);
+    
+    hiddenInput.value = nomes.join(', ');
+    form.submit();
+}
+</script>
 {% endblock %}

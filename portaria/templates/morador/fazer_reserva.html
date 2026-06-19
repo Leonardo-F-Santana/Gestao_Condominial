@@ -55,13 +55,29 @@
             </div>
             
             <!-- Container para o campo de Convidados (Tags/Chips) -->
-            <div class="mb-3">
-                <label class="form-label fw-semibold small text-muted">Lista de Convidados</label>
-                <div id="chips_container" class="chips-container" style="border: 1px solid #ced4da; padding: 5px; border-radius: 4px; min-height: 42px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; background-color: #fff;">
-                    <input type="text" id="convidado_input" placeholder="Digite o nome e aperte Enter ou vírgula" style="border: none; outline: none; flex-grow: 1; min-width: 200px; padding: 5px; background: transparent;">
+            {% now "Y-m-d" as data_hoje %}
+            {% if form.instance.data_reserva|date:"Y-m-d" <= data_hoje and form.instance.pk %}
+                <div class="alert alert-warning" role="alert">
+                    <strong>Atenção:</strong> A lista de convidados foi bloqueada para edição pois o evento é hoje.
                 </div>
-                <input type="hidden" name="lista_convidados" id="id_lista_convidados" value="{{ form.instance.lista_convidados|default:'' }}">
-            </div>
+                
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small text-muted">Convidados Cadastrados:</label>
+                    <div class="p-3 bg-light border rounded">
+                        {{ form.instance.lista_convidados|default:"<em>Nenhum convidado foi cadastrado a tempo.</em>" }}
+                    </div>
+                </div>
+                
+                <input type="hidden" name="lista_convidados" value="{{ form.instance.lista_convidados|default_if_none:'' }}">
+            {% else %}
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small text-muted">Lista de Convidados</label>
+                    <div id="chips_container" class="chips-container" style="border: 1px solid #ced4da; padding: 5px; border-radius: 4px; min-height: 42px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; background-color: #fff;">
+                        <input type="text" id="convidado_input" placeholder="Digite o nome e aperte Enter ou vírgula" style="border: none; outline: none; flex-grow: 1; min-width: 200px; padding: 5px; background: transparent;">
+                    </div>
+                    <input type="hidden" name="lista_convidados" id="id_lista_convidados" value="{{ form.instance.lista_convidados|default:'' }}">
+                </div>
+            {% endif %}
 
             <style>
                 .chip {
@@ -173,11 +189,17 @@
     function addTag(e) {
         if (e.key === "Enter" || e.key === ",") {
             e.preventDefault();
-            const value = convidadoInput.value.trim().replace(/,/g, "");
-            if (value && !tags.includes(value)) {
-                tags.push(value);
+            const values = convidadoInput.value.split(',').map(v => v.trim()).filter(v => v);
+            if (values.length > 0) {
+                let added = false;
+                values.forEach(val => {
+                    if (!tags.includes(val)) {
+                        tags.push(val);
+                        added = true;
+                    }
+                });
                 convidadoInput.value = "";
-                renderChips();
+                if (added) renderChips();
             } else {
                 convidadoInput.value = "";
             }
@@ -196,6 +218,19 @@
     renderChips();
 
     document.getElementById('formReserva').addEventListener('submit', function(e) {
+        // Auto-adicionar convidado se o morador esqueceu de dar Enter
+        const pendentes = convidadoInput.value.split(',').map(v => v.trim()).filter(v => v);
+        if (pendentes.length > 0) {
+            let added = false;
+            pendentes.forEach(pendente => {
+                if (!tags.includes(pendente)) {
+                    tags.push(pendente);
+                    added = true;
+                }
+            });
+            if (added) renderChips();
+        }
+        
         if (datasOcupadas.includes(inputData.value)) {
             e.preventDefault();
             alert('Esta data já está reservada!');
