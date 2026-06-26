@@ -916,6 +916,14 @@ class Pauta(models.Model):
     data_fim = models.DateTimeField(verbose_name="Data de Fim")
     voto_secreto = models.BooleanField(default=False, verbose_name="Votação Secreta")
     criado_em = models.DateTimeField(auto_now_add=True, verbose_name="Criado em")
+    
+    abrangencia = models.CharField(
+        max_length=20, 
+        choices=[('GERAL', 'Todos os Moradores'), ('BLOCO', 'Por Bloco'), ('MANUAL', 'Seleção Manual')], 
+        default='GERAL'
+    )
+    bloco_alvo = models.CharField(max_length=10, blank=True, null=True)
+    votos_autorizados = models.ManyToManyField('Morador', blank=True, related_name='pautas_permitidas')
 
     def __str__(self):
         return f"{self.titulo} - {self.condominio.nome}"

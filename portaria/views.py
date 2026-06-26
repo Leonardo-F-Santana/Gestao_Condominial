@@ -1661,11 +1661,17 @@ def sindico_criar_pauta(request):
     agora = timezone.now()
     pautas_todas = Pauta.objects.filter(condominio=cond).order_by('-data_inicio')
     pautas_encerradas = pautas_todas.filter(data_fim__lt=agora)
+    
+    blocos_disponiveis = Morador.objects.filter(condominio=cond).values_list('bloco', flat=True).distinct().exclude(bloco__isnull=True).exclude(bloco__exact='').order_by('bloco')
+    moradores_disponiveis = Morador.objects.filter(condominio=cond, status_aprovacao='APROVADO').order_by('nome')
+
     return render(request, 'sindico/criar_pauta.html', {
         'condominio_atual': cond, 
         'condominio': cond,
         'pautas': pautas_todas,
-        'pautas_encerradas': pautas_encerradas
+        'pautas_encerradas': pautas_encerradas,
+        'blocos_disponiveis': blocos_disponiveis,
+        'moradores_disponiveis': moradores_disponiveis
     })
 
 @login_required
@@ -1711,7 +1717,19 @@ def morador_pautas_lista(request):
         return redirect('home')
         
     condominio = morador.condominio
-    pautas = Pauta.objects.filter(condominio=condominio).order_by('-data_inicio')
+    
+    from django.db.models import Q
+    if morador.status_aprovacao != 'APROVADO':
+        pautas = Pauta.objects.none()
+    else:
+        pautas = Pauta.objects.filter(
+            Q(condominio=condominio) &
+            (
+                Q(abrangencia='GERAL') |
+                Q(abrangencia='BLOCO', bloco_alvo=morador.bloco) |
+                Q(abrangencia='MANUAL', votos_autorizados=morador)
+            )
+        ).distinct().order_by('-data_inicio')
     
     now = timezone.now()
     pautas_ativas = []

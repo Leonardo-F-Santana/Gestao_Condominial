@@ -29,6 +29,45 @@
                 </div>
                 
                 <h6 class="mt-3">Opções de Voto</h6>
+                
+                <!-- Campos de Segmentação de Eleitores -->
+                <div class="mb-3 mt-3">
+                    <label class="form-label" for="id_abrangencia">Abrangência da Votação</label>
+                    <select name="abrangencia" id="id_abrangencia" class="form-select">
+                        <option value="GERAL">Todos os Moradores</option>
+                        <option value="BLOCO">Por Bloco</option>
+                        <option value="MANUAL">Seleção Manual</option>
+                    </select>
+                </div>
+
+                <div id="container_bloco" class="mb-3" style="display: none;">
+                    <label class="form-label" for="id_bloco_alvo">Selecione o Bloco</label>
+                    <select name="bloco_alvo" id="id_bloco_alvo" class="form-select">
+                        <option value="">-- Selecione o Bloco --</option>
+                        <!-- Renderização dinâmica dos blocos cadastrados -->
+                        {% for bloco in blocos_disponiveis %}
+                            <option value="{{ bloco }}">Bloco {{ bloco }}</option>
+                        {% empty %}
+                            <option value="" disabled>Nenhum bloco cadastrado neste condomínio</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div id="container_manual" class="mb-3" style="display: none;">
+                    <label class="form-label">Selecione os Moradores (Votos Autorizados)</label>
+                    <div class="card p-2" style="max-height: 150px; overflow-y: auto;">
+                        {% for morador in moradores_disponiveis %}
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="votos_autorizados" value="{{ morador.id }}" id="morador_{{ morador.id }}">
+                                <label class="form-check-label" for="morador_{{ morador.id }}">
+                                    {{ morador.nome }} (Apto {{ morador.unidade.apartamento }} {% if morador.unidade.bloco %}Bloco {{ morador.unidade.bloco }}{% endif %})
+                                </label>
+                            </div>
+                        {% empty %}
+                            <span class="text-muted small">Nenhum morador disponível. (Passe 'moradores_disponiveis' no context da view)</span>
+                        {% endfor %}
+                    </div>
+                </div>
                 <div id="opcoes-container">
                     <input type="text" name="opcoes[]" class="form-control mb-2" placeholder="Opção 1 (ex: Aprovar)" required>
                     <input type="text" name="opcoes[]" class="form-control mb-2" placeholder="Opção 2 (ex: Rejeitar)" required>
@@ -297,5 +336,35 @@ function carregarGrafico() {
     })
     .catch(err => alert("Erro ao carregar os dados. Verifique o ID da pauta."));
 }
+
+// Script para manipulação dinâmica da abrangência
+document.addEventListener('DOMContentLoaded', function() {
+    const selectAbrangencia = document.getElementById('id_abrangencia');
+    const containerBloco = document.getElementById('container_bloco');
+    const containerManual = document.getElementById('container_manual');
+
+    if(selectAbrangencia) {
+        function alternarCamposDinamicos() {
+            const abrangencia = selectAbrangencia.value;
+            
+            // Estado padrão: oculta as duas opções
+            containerBloco.style.display = 'none';
+            containerManual.style.display = 'none';
+            
+            // Exibe cirurgicamente de acordo com a seleção
+            if (abrangencia === 'BLOCO') {
+                containerBloco.style.display = 'block';
+            } else if (abrangencia === 'MANUAL') {
+                containerManual.style.display = 'block';
+            }
+        }
+
+        // Executar na inicialização
+        alternarCamposDinamicos();
+
+        // Event listener para atualizações
+        selectAbrangencia.addEventListener('change', alternarCamposDinamicos);
+    }
+});
 </script>
 {% endblock %}
