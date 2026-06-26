@@ -55,17 +55,19 @@
 
                 <div id="container_manual" class="mb-3" style="display: none;">
                     <label class="form-label">Selecione os Moradores (Votos Autorizados)</label>
-                    <div class="card p-2" style="max-height: 150px; overflow-y: auto;">
-                        {% for morador in moradores_disponiveis %}
-                            <div class="form-check">
-                                <input class="form-check-input" type="checkbox" name="votos_autorizados" value="{{ morador.id }}" id="morador_{{ morador.id }}">
-                                <label class="form-check-label" for="morador_{{ morador.id }}">
-                                    {{ morador.nome }} (Apto {{ morador.unidade.apartamento }} {% if morador.unidade.bloco %}Bloco {{ morador.unidade.bloco }}{% endif %})
-                                </label>
-                            </div>
-                        {% empty %}
-                            <span class="text-muted small">Nenhum morador disponível. (Passe 'moradores_disponiveis' no context da view)</span>
+                    
+                    <!-- Select para escolher o bloco dinamicamente via AJAX -->
+                    <select id="filtro_bloco_ajax" class="form-select mb-2">
+                        <option value="">-- Selecione o Bloco para carregar os moradores --</option>
+                        {% for bloco in blocos_disponiveis %}
+                            <option value="{{ bloco }}">Bloco {{ bloco }}</option>
                         {% endfor %}
+                    </select>
+                    
+                    <input type="text" id="filtro_moradores_manual" class="form-control mb-2" placeholder="Buscar morador carregado..." style="display: none;">
+                    
+                    <div class="card p-2" id="lista_moradores_ajax" style="max-height: 150px; overflow-y: auto;">
+                        <span class="text-muted small text-center d-block mt-2" id="msg_empty_ajax">Selecione um bloco acima.</span>
                     </div>
                 </div>
                 <div id="opcoes-container">
@@ -364,6 +366,91 @@ document.addEventListener('DOMContentLoaded', function() {
 
         // Event listener para atualizações
         selectAbrangencia.addEventListener('change', alternarCamposDinamicos);
+    }
+
+    // Filtro Inteligente de Moradores na Seleção Manual
+    const filtroMoradores = document.getElementById('filtro_moradores_manual');
+    if(filtroMoradores) {
+        filtroMoradores.addEventListener('input', function() {
+            const termo = this.value.toLowerCase();
+            const itens = document.querySelectorAll('.morador-item');
+            
+            itens.forEach(function(item) {
+                const texto = item.textContent || item.innerText;
+                if(texto.toLowerCase().indexOf(termo) > -1) {
+                    item.style.display = 'block';
+                } else {
+                    item.style.display = 'none';
+                }
+            });
+        });
+    }
+
+    // Carregamento AJAX de moradores por bloco
+    const cacheBlocos = {};
+    const listaContainer = document.getElementById('lista_moradores_ajax');
+    const selectAjax = document.getElementById('filtro_bloco_ajax');
+
+    if (selectAjax) {
+        selectAjax.addEventListener('change', function() {
+            const bloco = this.value;
+            
+            // Oculta todos os blocos no DOM
+            document.querySelectorAll('.grupo-bloco').forEach(el => el.style.display = 'none');
+            
+            if(!bloco) {
+                filtroMoradores.style.display = 'none';
+                if(Object.keys(cacheBlocos).length === 0) {
+                    document.getElementById('msg_empty_ajax').style.display = 'block';
+                }
+                return;
+            }
+            
+            filtroMoradores.style.display = 'block';
+            filtroMoradores.value = ''; // Limpa filtro ao trocar
+            document.querySelectorAll('.morador-item').forEach(el => el.style.display = 'block'); // Reseta visualização
+            
+            document.getElementById('msg_empty_ajax').style.display = 'none';
+            
+            // Cache hit
+            if (cacheBlocos[bloco]) {
+                cacheBlocos[bloco].style.display = 'block';
+                return;
+            }
+            
+            // Carrega via AJAX
+            listaContainer.insertAdjacentHTML('beforeend', `<div id="loading_ajax" class="text-center small text-muted my-2">Carregando bloco ${bloco}...</div>`);
+            
+            fetch(`/sindico/api/moradores-bloco/?bloco=${bloco}`)
+                .then(r => r.json())
+                .then(data => {
+                    document.getElementById('loading_ajax')?.remove();
+                    
+                    const divBloco = document.createElement('div');
+                    divBloco.className = 'grupo-bloco';
+                    
+                    if(data.moradores.length === 0) {
+                        divBloco.innerHTML = '<span class="text-muted small">Nenhum morador apto encontrado.</span>';
+                    } else {
+                        data.moradores.forEach(m => {
+                            divBloco.innerHTML += `
+                                <div class="form-check morador-item">
+                                    <input class="form-check-input" type="checkbox" name="votos_autorizados" value="${m.id}" id="morador_${m.id}">
+                                    <label class="form-check-label" for="morador_${m.id}">
+                                        ${m.nome} (Apto ${m.apartamento} Bloco ${bloco})
+                                    </label>
+                                </div>
+                            `;
+                        });
+                    }
+                    cacheBlocos[bloco] = divBloco;
+                    listaContainer.appendChild(divBloco);
+                })
+                .catch(err => {
+                    document.getElementById('loading_ajax')?.remove();
+                    alert('Erro ao carregar moradores.');
+                });
+        });
     }
 });
 </script>

@@ -1663,16 +1663,33 @@ def sindico_criar_pauta(request):
     pautas_encerradas = pautas_todas.filter(data_fim__lt=agora)
     
     blocos_disponiveis = Morador.objects.filter(condominio=cond).values_list('bloco', flat=True).distinct().exclude(bloco__isnull=True).exclude(bloco__exact='').order_by('bloco')
-    moradores_disponiveis = Morador.objects.filter(condominio=cond, status_aprovacao='APROVADO').order_by('nome')
 
     return render(request, 'sindico/criar_pauta.html', {
         'condominio_atual': cond, 
         'condominio': cond,
         'pautas': pautas_todas,
         'pautas_encerradas': pautas_encerradas,
-        'blocos_disponiveis': blocos_disponiveis,
-        'moradores_disponiveis': moradores_disponiveis
+        'blocos_disponiveis': blocos_disponiveis
     })
+
+@login_required
+def api_moradores_por_bloco(request):
+    if request.user.tipo_usuario != 'sindico':
+        return JsonResponse({'error': 'Acesso negado'}, status=403)
+    
+    try:
+        from .views_sindico import get_condominio_ativo
+        cond = get_condominio_ativo(request)
+    except ImportError:
+        cond = request.user.sindico.condominio
+
+    bloco = request.GET.get('bloco')
+    if not bloco:
+        return JsonResponse({'moradores': []})
+        
+    moradores = Morador.objects.filter(condominio=cond, bloco=bloco, status_aprovacao='APROVADO').order_by('nome')
+    data = [{'id': m.id, 'nome': m.nome, 'apartamento': m.apartamento} for m in moradores]
+    return JsonResponse({'moradores': data})
 
 @login_required
 def sindico_resultados_pauta(request, pauta_id):
