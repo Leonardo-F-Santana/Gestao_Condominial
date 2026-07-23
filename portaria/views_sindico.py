@@ -360,7 +360,7 @@ def moradores_sindico(request):
 
                             username=username,
 
-                            password='mudar123',
+                            password='Mudar@123',
 
                             first_name=nome.split()[0] if nome else '',
 

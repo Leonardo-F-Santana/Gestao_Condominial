@@ -457,7 +457,7 @@ class MoradorAdmin(TenantAdminMixin, ModelAdmin):
 
                 username=username,
 
-                password='mudar123',
+                password='Mudar@123',
 
                 first_name=obj.nome.split()[0] if obj.nome else '',
 
@@ -477,7 +477,7 @@ class MoradorAdmin(TenantAdminMixin, ModelAdmin):
 
             from django.contrib import messages
 
-            messages.success(request, f"Conta criada automaticamente: Login = '{username}' | Senha = 'mudar123'")
+            messages.success(request, f"Conta criada automaticamente: Login = '{username}' | Senha = 'Mudar@123'")
 
         super().save_model(request, obj, form, change)
 

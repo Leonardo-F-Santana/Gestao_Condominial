@@ -2,8 +2,10 @@ from django.shortcuts import render, redirect, get_object_or_404
 
 from django.contrib.auth.decorators import login_required, user_passes_test
 
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from django.contrib.auth.forms import AuthenticationForm
 
 from django.contrib import messages
@@ -250,23 +252,21 @@ def alterar_senha(request):
 
         confirmar_senha = request.POST.get('confirmar_senha', '')
 
-        if len(nova_senha) < 6:
-
-            messages.error(request, "A nova senha deve ter pelo menos 6 caracteres.")
-
-        elif nova_senha != confirmar_senha:
+        if nova_senha != confirmar_senha:
 
             messages.error(request, "As senhas não coincidem.")
 
         else:
-
-            request.user.set_password(nova_senha)
-
-            request.user.save()
-
-            login(request, request.user)
-
-            messages.success(request, "Senha alterada com sucesso!")
+            try:
+                validate_password(nova_senha, request.user)
+                request.user.set_password(nova_senha)
+                request.user.save()
+                update_session_auth_hash(request, request.user)
+                messages.success(request, "Senha alterada com sucesso!")
+            except ValidationError as e:
+                for error in e.messages:
+                    messages.error(request, error)
+                return redirect('alterar_senha')
 
             if getattr(request.user, 'tipo_usuario', '') == 'morador':
 
