@@ -60,7 +60,9 @@ from portaria.views import (
 
     remover_subscricao,
 
-    liberar_acesso_reserva
+    liberar_acesso_reserva,
+
+    manifest_dinamico
 
 )
 
@@ -193,6 +195,8 @@ urlpatterns = [
     path('alterar-senha/', alterar_senha, name='alterar_senha'),
 
     path('cadastro/<uuid:codigo_convite>/', cadastro_morador, name='cadastro_morador'),
+
+    path('manifest/<uuid:codigo_convite>/', manifest_dinamico, name='manifest_dinamico'),
 
     path('trocar-condominio/<int:condominio_id>/', trocar_condominio, name='trocar_condominio'),
 

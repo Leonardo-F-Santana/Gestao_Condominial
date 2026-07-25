@@ -1832,3 +1832,35 @@ def morador_votar_pauta(request, pauta_id):
 def convite_rota(request, reserva_id):
     reserva = get_object_or_404(Reserva, id=reserva_id)
     return render(request, 'convite_rota.html', {'reserva': reserva})
+
+# ----------------------------------------------------
+# MANIFEST.JSON DINÂMICO (PWA)
+# ----------------------------------------------------
+from django.http import JsonResponse
+
+def manifest_dinamico(request, codigo_convite):
+    condominio = get_object_or_404(Condominio, codigo_convite=codigo_convite)
+    icone_url = condominio.logo.url if condominio.logo else "/static/img/icon-512.png"
+    
+    manifest_data = {
+        "name": condominio.nome,
+        "short_name": condominio.nome[:12],
+        "description": "Sistema de Gestão Condominial",
+        "gcm_sender_id": "103953800507",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#ffffff",
+        "theme_color": "#3A89C9",
+        "orientation": "portrait",
+        "icons": [
+            {"src": icone_url, "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": icone_url, "sizes": "512x512", "type": "image/png", "purpose": "any"},
+            {"src": icone_url, "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
+            {"src": icone_url, "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+        ]
+    }
+    
+    response = JsonResponse(manifest_data)
+    response["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return response

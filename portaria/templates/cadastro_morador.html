@@ -7,7 +7,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Cadastro de Morador — {{ condominio.nome }}</title>
     <link rel="icon" href="/img/logo.ico" type="image/x-icon">
-    <link rel="manifest" href="/static/manifest.json">
+    <link rel="manifest" href="{% url 'manifest_dinamico' codigo_convite=condominio.codigo_convite %}?v={% now 'U' %}">
     <meta name="theme-color" content="#0f172a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <link rel="apple-touch-icon" href="/static/img/icon-192.png">
