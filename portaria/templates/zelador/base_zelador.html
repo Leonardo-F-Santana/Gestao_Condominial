@@ -187,7 +187,8 @@
             if ('serviceWorker' in navigator && 'PushManager' in window) {
                 navigator.serviceWorker.register('/static/sw.js').then(function(registration) {
                     function fazerSubscribe() {
-                        const vapidPublicKey = "BFLk6_JdSQnw2tF8upjINQuU831-MEP92iLNSccazaBh5CKAW3qSUkwJSHM8N38cfJO3rNvAGc5CfetVVgWs5NM";
+                        const vapidPublicKey = "{{ VAPID_PUBLIC_KEY|escapejs }}";
+                        if (!vapidPublicKey) return;
                         const convertedVapidKey = urlBase64ToUint8Array(vapidPublicKey);
                         registration.pushManager.subscribe({
                             userVisibleOnly: true,

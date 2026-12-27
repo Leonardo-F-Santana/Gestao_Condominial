@@ -4,61 +4,89 @@ import os
 
 from dotenv import load_dotenv
 
+from django.core.exceptions import ImproperlyConfigured
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / '.env')
 
-SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-chave-padrao-desenvolvimento')
 
-DEBUG = os.getenv('DEBUG', 'False') == 'True'
+def _env_bool(name, default=False):
+    val = os.getenv(name)
+    if val is None:
+        return default
+    return val.strip().lower() in ('true', '1', 'yes', 'on')
 
-VAPID_PUBLIC_KEY = os.getenv('VAPID_PUBLIC_KEY', 'BFLk6_JdSQnw2tF8upjINQuU831-MEP92iLNSccazaBh5CKAW3qSUkwJSHM8N38cfJO3rNvAGc5CfetVVgWs5NM')
 
-VAPID_PRIVATE_KEY = os.getenv('VAPID_PRIVATE_KEY', 'vsIus-mzPP8jOr-wU7hLmRI3WDWSe7XoTc-mqeqZtLw')
+def _env_list(name):
+    raw = os.getenv(name, '')
+    return [item.strip() for item in raw.split(',') if item.strip()]
 
-VAPID_ADMIN_EMAIL = os.getenv('VAPID_ADMIN_EMAIL', 'mailto:discipuloleonardo@gmail.com')
 
-ALLOWED_HOSTS = os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1,*').split(',')
+DEBUG = _env_bool('DEBUG', default=False)
 
-_csrf_origins_env = os.getenv('CSRF_TRUSTED_ORIGINS', '')
+SECRET_KEY = (os.getenv('SECRET_KEY') or '').strip()
 
-CSRF_TRUSTED_ORIGINS = [
+if not DEBUG:
+    if not SECRET_KEY or SECRET_KEY.startswith('django-insecure-') or len(SECRET_KEY) < 32:
+        raise ImproperlyConfigured(
+            "SECRET_KEY ausente ou insegura para produção (DEBUG=False). "
+            "Defina uma SECRET_KEY forte (mínimo 32 caracteres) no arquivo .env."
+        )
+elif not SECRET_KEY:
+    SECRET_KEY = 'django-insecure-dev-only-local-fallback-nao-usar-em-producao'
 
-    'http://localhost:8000',
+VAPID_PUBLIC_KEY = (os.getenv('VAPID_PUBLIC_KEY') or '').strip()
 
-    'http://127.0.0.1:8000',
+VAPID_PRIVATE_KEY = (os.getenv('VAPID_PRIVATE_KEY') or '').strip()
 
-    'http://192.168.1.49:8000',
-    
-    'http://192.168.1.33:8000',
+VAPID_ADMIN_EMAIL = (os.getenv('VAPID_ADMIN_EMAIL') or '').strip()
 
-] + [o.strip() for o in _csrf_origins_env.split(',') if o.strip()]
+_allowed_hosts_env = _env_list('ALLOWED_HOSTS')
 
-CSRF_COOKIE_SAMESITE = 'Lax'
+if not DEBUG:
+    ALLOWED_HOSTS = [host for host in _allowed_hosts_env if host != '*']
+else:
+    ALLOWED_HOSTS = _allowed_hosts_env or ['localhost', '127.0.0.1']
+
+_csrf_origins_env = _env_list('CSRF_TRUSTED_ORIGINS')
+
+if DEBUG:
+    CSRF_TRUSTED_ORIGINS = list(dict.fromkeys([
+        'http://localhost:8000',
+        'http://127.0.0.1:8000',
+    ] + _csrf_origins_env))
+else:
+    CSRF_TRUSTED_ORIGINS = _csrf_origins_env
+
+SESSION_COOKIE_HTTPONLY = True
 
 SESSION_COOKIE_SAMESITE = 'Lax'
 
-CSRF_COOKIE_HTTPONLY = False
+CSRF_COOKIE_SAMESITE = 'Lax'
 
-SECURE_BROWSER_XSS_FILTER = True
+CSRF_COOKIE_HTTPONLY = False
 
 SECURE_CONTENT_TYPE_NOSNIFF = True
 
-X_FRAME_OPTIONS = 'SAMEORIGIN'
+SECURE_REFERRER_POLICY = 'same-origin'
+
+X_FRAME_OPTIONS = 'DENY'
 
 if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
-    CSRF_COOKIE_SECURE = True
+    SECURE_SSL_REDIRECT = _env_bool('SECURE_SSL_REDIRECT', default=True)
 
     SESSION_COOKIE_SECURE = True
 
-    SECURE_SSL_REDIRECT = True
+    CSRF_COOKIE_SECURE = True
 
-    SECURE_HSTS_SECONDS = 31536000         
+    SECURE_HSTS_SECONDS = int(os.getenv('SECURE_HSTS_SECONDS', '3600'))
 
-    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool('SECURE_HSTS_INCLUDE_SUBDOMAINS', default=False)
 
-    SECURE_HSTS_PRELOAD = True
+    SECURE_HSTS_PRELOAD = _env_bool('SECURE_HSTS_PRELOAD', default=False)
 
 INSTALLED_APPS = [
 
@@ -74,8 +102,6 @@ INSTALLED_APPS = [
 
     'django.contrib.auth',
 
-    'django.contrib.sites',
-
     'django.contrib.contenttypes',
 
     'django.contrib.sessions',
@@ -85,14 +111,6 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
 
     'import_export',                    
-
-    'allauth',
-
-    'allauth.account',
-
-    'allauth.socialaccount',
-
-    'allauth.socialaccount.providers.google',
 
     'portaria',           
 
@@ -113,8 +131,6 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
 
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-
-    'allauth.account.middleware.AccountMiddleware',
 
 ]
 
@@ -244,15 +260,15 @@ LOGIN_URL = 'login'
 
 LOGOUT_REDIRECT_URL = 'login'
 
-EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
 
-EMAIL_HOST = 'smtp.gmail.com'
+EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.gmail.com')
 
-EMAIL_PORT = 465
+EMAIL_PORT = int(os.getenv('EMAIL_PORT', '465'))
 
-EMAIL_USE_TLS = False
+EMAIL_USE_TLS = _env_bool('EMAIL_USE_TLS', default=False)
 
-EMAIL_USE_SSL = True
+EMAIL_USE_SSL = _env_bool('EMAIL_USE_SSL', default=True)
 
 EMAIL_TIMEOUT = 10
 
@@ -260,7 +276,9 @@ EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
 
 EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
 
-DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', f'Gestão Condominial <{EMAIL_HOST_USER}>')
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL') or (
+    f'Gestão Condominial <{EMAIL_HOST_USER}>' if EMAIL_HOST_USER else 'webmaster@localhost'
+)
 
 from django.urls import reverse_lazy
 
@@ -472,91 +490,15 @@ UNFOLD = {
 
             },
 
-            {
-
-                "title": "Autenticação e Domínio",
-
-                "separator": True,
-
-                "collapsible": True,
-
-                "items": [
-
-                    {
-
-                        "title": "Domínios do Sistema",
-
-                        "icon": "language",
-
-                        "link": reverse_lazy("admin:sites_site_changelist"),
-
-                    },
-
-                    {
-
-                        "title": "Login Social (Google)",
-
-                        "icon": "key",
-
-                        "link": reverse_lazy("admin:socialaccount_socialapp_changelist"),
-
-                    },
-
-                ],
-
-            },
-
         ],
 
     },
 
 }
 
-SITE_ID = 1
-
 AUTHENTICATION_BACKENDS = [
 
     'django.contrib.auth.backends.ModelBackend',
 
-    'allauth.account.auth_backends.AuthenticationBackend',
-
 ]
-
-SOCIALACCOUNT_PROVIDERS = {
-
-    'google': {
-
-        'SCOPE': [
-
-            'profile',
-
-            'email',
-
-        ],
-
-        'AUTH_PARAMS': {
-
-            'access_type': 'online',
-
-        },
-
-        'OAUTH_PKCE_ENABLED': True,
-
-    }
-
-}
-
-SOCIALACCOUNT_ADAPTER = 'portaria.adapters.MySocialAccountAdapter'
-
-SOCIALACCOUNT_LOGIN_ON_GET = True
-
-LOGIN_REDIRECT_URL = '/login/popup-close/'
-
-ACCOUNT_LOGIN_METHODS = {'email'}
-
-ACCOUNT_SIGNUP_FIELDS = ['email*']
-
-ACCOUNT_UNIQUE_EMAIL = True
-
-SOCIALACCOUNT_AUTO_SIGNUP = True
 

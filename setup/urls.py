@@ -14,8 +14,6 @@ from portaria.views import (
 
     login_view, 
 
-    popup_close,
-
     logout_view, 
 
     registrar_visitante, 
@@ -182,13 +180,9 @@ urlpatterns = [
 
     path('admin/', admin.site.urls),
 
-    path('accounts/', include('allauth.urls')),
-
     path('', home, name='home'),
 
     path('login/', login_view, name='login'),
-
-    path('login/popup-close/', popup_close, name='popup_close'),
 
     path('logout/', logout_view, name='logout'),
 

@@ -94,14 +94,6 @@ def get_condominio_porteiro(request):
 
 @never_cache
 
-def popup_close(request):
-
-    pass
-
-    return render(request, 'popup_close.html')
-
-@never_cache
-
 @ratelimit(key='ip', rate='5/m', method='POST', block=True)
 
 def login_view(request):

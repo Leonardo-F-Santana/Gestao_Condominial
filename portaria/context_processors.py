@@ -5,7 +5,7 @@ from .utils import resolver_condominio_ativo
 
 def condominio_info(request):
 
-    pass
+    vapid_public_key = getattr(settings, 'VAPID_PUBLIC_KEY', '')
 
     if request.user.is_authenticated:
 
@@ -13,9 +13,9 @@ def condominio_info(request):
 
         if condominio:
 
-            return {'condominio_atual': condominio}
+            return {'condominio_atual': condominio, 'VAPID_PUBLIC_KEY': vapid_public_key}
 
-    return {'condominio_atual': None}
+    return {'condominio_atual': None, 'VAPID_PUBLIC_KEY': vapid_public_key}
 
 def notificacoes(request):
 
