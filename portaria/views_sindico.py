@@ -24,7 +24,7 @@ from django.conf import settings
 
 from .models import Condominio, Sindico, Porteiro, Morador, Visitante, Encomenda, Solicitacao, Aviso, Notificacao, AreaComum, Reserva, Cobranca, Mensagem, Ocorrencia, PushSubscription, FeedbackMorador
 
-from .utils import disparar_push_individual
+from .utils import disparar_push_individual, resolver_condominio_ativo
 
 User = get_user_model()
 
@@ -48,21 +48,7 @@ def get_condominio_ativo(request):
 
     pass
 
-    condominio_id = request.session.get('condominio_ativo_id')
-
-    if condominio_id and request.user.is_authenticated:
-
-        c = request.user.condominios.filter(id=condominio_id).first()
-
-        if c: return c
-
-    condominio = getattr(request.user, 'get_condominio_ativo', None)
-
-    if not condominio and hasattr(request.user, 'sindico'):
-
-        condominio = request.user.sindico.condominio
-
-    return condominio
+    return resolver_condominio_ativo(request)
 
 def sindico_context(request, extra=None, active_page=''):
 
@@ -759,7 +745,17 @@ def solicitacoes_sindico(request):
 
 def responder_solicitacao_sindico(request, solicitacao_id):
 
+    if not is_sindico(request.user):
+
+        messages.error(request, "Você não tem permissão de síndico.")
+
+        return redirect('home')
+
     condominio = get_condominio_ativo(request)
+
+    if not condominio:
+
+        return redirect('sindico_home')
 
     solicitacao = get_object_or_404(Solicitacao, id=solicitacao_id, condominio=condominio)
 
@@ -950,7 +946,17 @@ def editar_aviso_sindico(request, aviso_id):
 
     pass
 
+    if not is_sindico(request.user):
+
+        messages.error(request, "Você não tem permissão de síndico.")
+
+        return redirect('home')
+
     condominio = get_condominio_ativo(request)
+
+    if not condominio:
+
+        return redirect('sindico_home')
 
     aviso = get_object_or_404(Aviso, id=aviso_id, condominio=condominio)
 
@@ -1006,7 +1012,17 @@ def excluir_aviso_sindico(request, aviso_id):
 
     pass
 
+    if not is_sindico(request.user):
+
+        messages.error(request, "Você não tem permissão de síndico.")
+
+        return redirect('home')
+
     condominio = get_condominio_ativo(request)
+
+    if not condominio:
+
+        return redirect('sindico_home')
 
     aviso = get_object_or_404(Aviso, id=aviso_id, condominio=condominio)
 
@@ -1472,6 +1488,16 @@ def aprovar_reserva_sindico(request, reserva_id):
 
     pass
 
+    if not is_sindico(request.user):
+
+        messages.error(request, "Você não tem permissão de síndico.")
+
+        return redirect('home')
+
+    if request.method != 'POST':
+
+        return redirect('sindico_reservas')
+
     condominio = get_condominio_ativo(request)
 
     if not condominio:
@@ -1543,6 +1569,16 @@ def aprovar_reserva_sindico(request, reserva_id):
 def recusar_reserva_sindico(request, reserva_id):
 
     pass
+
+    if not is_sindico(request.user):
+
+        messages.error(request, "Você não tem permissão de síndico.")
+
+        return redirect('home')
+
+    if request.method != 'POST':
+
+        return redirect('sindico_reservas')
 
     condominio = get_condominio_ativo(request)
 
@@ -1784,27 +1820,71 @@ def mensagens_sindico(request):
 
         msg_condominio_id = request.POST.get('condominio_id')
 
-        if msg_condominio_id:
+        resposta_a_id = request.POST.get('resposta_a')
 
-            msg_condominio = request.user.condominios.filter(id=msg_condominio_id).first()
+        if msg_condominio_id and str(msg_condominio_id) != str(condominio.id):
 
-        else:
+            messages.error(request, 'Condomínio inválido para a sessão ativa.')
 
-            msg_condominio = condominio
+            return redirect('sindico_mensagens')
 
-        if destinatario_id and conteudo and msg_condominio:
+        if destinatario_id and conteudo:
 
-            destinatario = get_object_or_404(User, id=destinatario_id)
+            destinatario = User.objects.filter(
+
+                Q(condominios=condominio)
+
+                | Q(morador__condominio=condominio)
+
+                | Q(porteiro_perfil__condominio=condominio)
+
+                | Q(sindico__condominio=condominio)
+
+                | Q(zelador_perfil__condominio=condominio),
+
+                id=destinatario_id,
+
+            ).exclude(id=usuario.id).distinct().first()
+
+            if not destinatario:
+
+                messages.error(request, 'Destinatário inválido para o condomínio ativo.')
+
+                return redirect('sindico_mensagens')
+
+            reply_to = None
+
+            if resposta_a_id:
+
+                reply_to = Mensagem.objects.filter(
+
+                    id=resposta_a_id,
+
+                    condominio=condominio,
+
+                ).filter(
+
+                    Q(remetente=usuario) | Q(destinatario=usuario)
+
+                ).first()
+
+                if not reply_to:
+
+                    messages.error(request, 'Mensagem de referência inválida.')
+
+                    return redirect('sindico_mensagens')
 
             Mensagem.objects.create(
 
-                condominio=msg_condominio,
+                condominio=condominio,
 
                 remetente=usuario,
 
                 destinatario=destinatario,
 
-                conteudo=conteudo
+                conteudo=conteudo,
+
+                resposta_a=reply_to
 
             )
 
@@ -1817,19 +1897,33 @@ def mensagens_sindico(request):
             messages.error(request, 'Destinatário, conteúdo e condomínio são obrigatórios.')
 
     nao_lidas_qs = Mensagem.objects.filter(
-        destinatario=usuario, lida=False
+        condominio=condominio, destinatario=usuario, lida=False
     ).values('remetente').annotate(total=Count('id'))
     nao_lidas_por_contato = {item['remetente']: item['total'] for item in nao_lidas_qs}
 
-    Mensagem.objects.filter(destinatario=usuario, lida=False).update(lida=True)
+    Mensagem.objects.filter(condominio=condominio, destinatario=usuario, lida=False).update(lida=True)
 
     mensagens_list = Mensagem.objects.filter(
 
-        Q(remetente=usuario) | Q(destinatario=usuario)
+        Q(remetente=usuario) | Q(destinatario=usuario),
+
+        condominio=condominio
 
     ).select_related('remetente', 'destinatario').order_by('-data_envio')
 
-    destinatarios_possiveis = User.objects.filter(condominios__in=usuario.condominios.all()).exclude(id=usuario.id).distinct()
+    destinatarios_possiveis = User.objects.filter(
+
+        Q(condominios=condominio)
+
+        | Q(morador__condominio=condominio)
+
+        | Q(porteiro_perfil__condominio=condominio)
+
+        | Q(sindico__condominio=condominio)
+
+        | Q(zelador_perfil__condominio=condominio)
+
+    ).exclude(id=usuario.id).distinct()
 
     conversas = {}
 

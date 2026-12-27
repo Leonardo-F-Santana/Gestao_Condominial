@@ -6,7 +6,9 @@ from pywebpush import webpush, WebPushException
 
 from django.conf import settings
 
-from .models import PushSubscription
+from django.core.exceptions import ObjectDoesNotExist
+
+from .models import Condominio, PushSubscription
 
 def _is_subscription_gone(ex):
 
@@ -207,3 +209,61 @@ def disparar_push_individual(usuario, titulo, mensagem, link):
     print("  Thread de push disparada em background.")
 
     print("==========================================\n")
+
+
+def resolver_condominio_ativo(request):
+    if not request or not getattr(request, 'user', None) or not request.user.is_authenticated:
+        return None
+
+    user = request.user
+    condominio_id = None
+    session = getattr(request, 'session', None)
+    if session is not None:
+        raw_id = session.get('condominio_ativo_id')
+        if raw_id is not None:
+            try:
+                condominio_id = int(raw_id)
+            except (TypeError, ValueError):
+                condominio_id = None
+
+    def _get_perfil_condominio(attr_name):
+        try:
+            perfil = getattr(user, attr_name, None)
+        except (ObjectDoesNotExist, AttributeError):
+            perfil = None
+        if perfil and getattr(perfil, 'condominio_id', None):
+            return perfil.condominio
+        return None
+
+    if condominio_id:
+        cond = user.condominios.filter(id=condominio_id).first()
+        if cond:
+            return cond
+
+        for perfil_attr in ('sindico', 'porteiro_perfil', 'zelador_perfil', 'morador'):
+            perfil_cond = _get_perfil_condominio(perfil_attr)
+            if perfil_cond and perfil_cond.id == condominio_id:
+                return perfil_cond
+
+        if user.is_superuser:
+            cond = Condominio.objects.filter(id=condominio_id).first()
+            if cond:
+                return cond
+
+    cond = user.condominios.first()
+    if cond:
+        return cond
+
+    ordem_perfis = {
+        'sindico': ('sindico', 'porteiro_perfil', 'zelador_perfil', 'morador'),
+        'porteiro': ('porteiro_perfil', 'sindico', 'zelador_perfil', 'morador'),
+        'zelador': ('zelador_perfil', 'porteiro_perfil', 'sindico', 'morador'),
+        'morador': ('morador', 'sindico', 'porteiro_perfil', 'zelador_perfil'),
+    }.get(getattr(user, 'tipo_usuario', ''), ('sindico', 'porteiro_perfil', 'zelador_perfil', 'morador'))
+
+    for perfil_attr in ordem_perfis:
+        perfil_cond = _get_perfil_condominio(perfil_attr)
+        if perfil_cond:
+            return perfil_cond
+
+    return None

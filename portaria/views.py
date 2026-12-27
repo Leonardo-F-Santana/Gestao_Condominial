@@ -30,7 +30,7 @@ from django_ratelimit.decorators import ratelimit
 
 from .models import Visitante, Morador, Encomenda, Solicitacao, Notificacao, Sindico, Porteiro, Condominio, Mensagem, PushSubscription, Reserva
 
-from .utils import enviar_push_notification, disparar_push_individual
+from .utils import enviar_push_notification, disparar_push_individual, resolver_condominio_ativo
 
 try:
 
@@ -74,11 +74,23 @@ def is_porteiro(user):
 
     return getattr(user, 'tipo_usuario', '') == 'porteiro' or user.is_staff or user.groups.filter(name='Portaria').exists()
 
-def get_condominio_porteiro(user):
+def is_portaria_ou_gestao(user):
+
+    if user.is_superuser:
+
+        return True
+
+    if is_porteiro(user):
+
+        return True
+
+    return getattr(user, 'tipo_usuario', '') == 'sindico' or hasattr(user, 'sindico')
+
+def get_condominio_porteiro(request):
 
     pass
 
-    return getattr(user, 'condominio', None)
+    return resolver_condominio_ativo(request)
 
 @never_cache
 
@@ -110,11 +122,7 @@ def login_view(request):
 
         if getattr(request.user, 'tipo_usuario', '') == 'sindico':
 
-            condominio = getattr(request.user, 'condominio', None)
-
-            if not condominio and hasattr(request.user, 'sindico'):
-
-                condominio = getattr(request.user.sindico, 'condominio', None)
+            condominio = resolver_condominio_ativo(request)
 
             if not condominio:
 
@@ -162,11 +170,7 @@ def login_view(request):
 
             if getattr(user, 'tipo_usuario', '') == 'sindico':
 
-                condominio = getattr(user, 'condominio', None)
-
-                if not condominio and hasattr(user, 'sindico'):
-
-                    condominio = getattr(user.sindico, 'condominio', None)
+                condominio = resolver_condominio_ativo(request)
 
                 if not condominio:
 
@@ -440,17 +444,27 @@ def api_stats(request):
 
         return JsonResponse({'error': 'Não autorizado'}, status=403)
 
-    cond = get_condominio_porteiro(request.user)
+    cond = get_condominio_porteiro(request)
 
-    filtro_cond = {'condominio': cond} if cond else {}
+    if not cond:
+
+        return JsonResponse({
+
+            'visitantes_no_local': 0,
+
+            'encomendas_pendentes': 0,
+
+            'solicitacoes_pendentes': 0,
+
+        })
 
     return JsonResponse({
 
-        'visitantes_no_local': Visitante.objects.filter(horario_saida__isnull=True, **filtro_cond).count(),
+        'visitantes_no_local': Visitante.objects.filter(horario_saida__isnull=True, condominio=cond).count(),
 
-        'encomendas_pendentes': Encomenda.objects.filter(entregue=False, **filtro_cond).count(),
+        'encomendas_pendentes': Encomenda.objects.filter(entregue=False, condominio=cond).count(),
 
-        'solicitacoes_pendentes': Solicitacao.objects.filter(status='PENDENTE', **filtro_cond).count(),
+        'solicitacoes_pendentes': Solicitacao.objects.filter(status='PENDENTE', condominio=cond).count(),
 
     })
 
@@ -494,15 +508,17 @@ def home(request):
 
         return redirect('home')
 
-    cond = get_condominio_porteiro(request.user)
+    cond = get_condominio_porteiro(request)
 
     query = request.GET.get('busca')
 
-    visitantes_all = Visitante.objects.select_related('morador_responsavel').all().order_by('-horario_chegada')
-
     if cond:
 
-        visitantes_all = visitantes_all.filter(condominio=cond)
+        visitantes_all = Visitante.objects.select_related('morador_responsavel').filter(condominio=cond).order_by('-horario_chegada')
+
+    else:
+
+        visitantes_all = Visitante.objects.none()
 
     if query:
 
@@ -516,11 +532,11 @@ def home(request):
 
     hoje = localdate()
 
-    base_visitantes = Visitante.objects.filter(condominio=cond) if cond else Visitante.objects.all()
+    base_visitantes = Visitante.objects.filter(condominio=cond) if cond else Visitante.objects.none()
 
-    base_encomendas = Encomenda.objects.filter(condominio=cond) if cond else Encomenda.objects.all()
+    base_encomendas = Encomenda.objects.filter(condominio=cond) if cond else Encomenda.objects.none()
 
-    base_solicitacoes = Solicitacao.objects.filter(condominio=cond) if cond else Solicitacao.objects.all()
+    base_solicitacoes = Solicitacao.objects.filter(condominio=cond) if cond else Solicitacao.objects.none()
 
     visitantes_hoje_total = base_visitantes.filter(horario_chegada__date=hoje).count()
 
@@ -530,7 +546,7 @@ def home(request):
 
     solicitacoes_pendentes_count = base_solicitacoes.filter(status='PENDENTE').count()
 
-    base_reservas = Reserva.objects.filter(area__condominio=cond) if cond else Reserva.objects.all()
+    base_reservas = Reserva.objects.filter(area__condominio=cond) if cond else Reserva.objects.none()
 
     reservas_hoje_count = base_reservas.filter(data=hoje, status='APROVADA').count()
 
@@ -566,7 +582,7 @@ def home(request):
 
     lista_solicitacoes = base_solicitacoes.select_related('morador').order_by('-data_criacao')[:50]
 
-    todos_moradores = Morador.objects.filter(condominio=cond).order_by('bloco', 'apartamento') if cond else Morador.objects.all().order_by('bloco', 'apartamento')
+    todos_moradores = Morador.objects.filter(condominio=cond).order_by('bloco', 'apartamento') if cond else Morador.objects.none()
 
     context = {
 
@@ -610,7 +626,13 @@ def liberar_acesso_reserva(request, reserva_id):
 
         return redirect('login')
 
-    cond = get_condominio_porteiro(request.user)
+    cond = get_condominio_porteiro(request)
+
+    if not cond:
+
+        messages.error(request, "Condomínio ativo não identificado.")
+
+        return redirect('home')
 
     reserva = get_object_or_404(Reserva, id=reserva_id, area__condominio=cond)
 
@@ -652,7 +674,13 @@ def mensagens_portaria(request):
 
         return redirect('login')
 
-    cond = get_condominio_porteiro(request.user)
+    cond = get_condominio_porteiro(request)
+
+    if not cond:
+
+        messages.error(request, "Condomínio ativo não identificado.")
+
+        return redirect('home')
 
     if request.method == 'POST':
 
@@ -662,22 +690,35 @@ def mensagens_portaria(request):
 
         resposta_a_id = request.POST.get('resposta_a')
 
-        reply_to = None
-
-        if resposta_a_id:
-
-            reply_to = Mensagem.objects.filter(id=resposta_a_id).first()
-
         if dest_id and conteudo:
 
             from django.contrib.auth import get_user_model
 
             User = get_user_model()
 
-            destinatario = get_object_or_404(User, id=dest_id)
-            if cond and destinatario not in cond.usuarios.all() and destinatario.tipo_usuario != 'admin':
-                messages.error(request, "Destinatário inválido.")
+            destinatario = User.objects.filter(
+                Q(condominios=cond)
+                | Q(morador__condominio=cond)
+                | Q(sindico__condominio=cond)
+                | Q(porteiro_perfil__condominio=cond)
+                | Q(zelador_perfil__condominio=cond),
+                id=dest_id,
+            ).exclude(id=request.user.id).distinct().first()
+            if not destinatario:
+                messages.error(request, "Destinatário inválido para o condomínio ativo.")
                 return redirect('mensagens_portaria')
+
+            reply_to = None
+            if resposta_a_id:
+                reply_to = Mensagem.objects.filter(
+                    id=resposta_a_id,
+                    condominio=cond,
+                ).filter(
+                    Q(remetente=request.user) | Q(destinatario=request.user)
+                ).first()
+                if not reply_to:
+                    messages.error(request, "Mensagem de referência inválida.")
+                    return redirect('mensagens_portaria')
 
             Mensagem.objects.create(
 
@@ -698,15 +739,17 @@ def mensagens_portaria(request):
             return redirect('mensagens_portaria')
 
     nao_lidas_qs = Mensagem.objects.filter(
-        destinatario=request.user, lida=False
+        condominio=cond, destinatario=request.user, lida=False
     ).values('remetente').annotate(total=Count('id'))
     nao_lidas_por_contato = {item['remetente']: item['total'] for item in nao_lidas_qs}
 
-    Mensagem.objects.filter(destinatario=request.user, lida=False).update(lida=True)
+    Mensagem.objects.filter(condominio=cond, destinatario=request.user, lida=False).update(lida=True)
 
     mensagens = Mensagem.objects.filter(
 
-        Q(remetente=request.user) | Q(destinatario=request.user)
+        Q(remetente=request.user) | Q(destinatario=request.user),
+
+        condominio=cond
 
     ).select_related('remetente', 'destinatario', 'resposta_a').order_by('data_envio')
 
@@ -757,15 +800,27 @@ def mensagens_portaria(request):
 
 def registrar_visitante(request):
 
+    if not is_portaria_ou_gestao(request.user):
+
+        messages.error(request, "Sem permissão.")
+
+        return redirect('home')
+
     if request.method == 'POST':
 
         morador_id = request.POST.get('morador_responsavel')
 
-        cond = get_condominio_porteiro(request.user)
+        cond = get_condominio_porteiro(request)
+
+        if not cond:
+
+            messages.error(request, "Condomínio ativo não identificado.")
+
+            return redirect('home')
 
         morador = get_object_or_404(Morador, id=morador_id, condominio=cond) if morador_id else None
 
-        condominio_registro = (morador.condominio if morador and morador.condominio else cond)
+        condominio_registro = cond
 
         visitante = Visitante.objects.create(
 
@@ -813,7 +868,19 @@ def registrar_visitante(request):
 
 def registrar_saida(request, id_visitante):
 
-    cond = get_condominio_porteiro(request.user)
+    if not is_portaria_ou_gestao(request.user):
+
+        messages.error(request, "Sem permissão.")
+
+        return redirect('home')
+
+    cond = get_condominio_porteiro(request)
+
+    if not cond:
+
+        messages.error(request, "Condomínio ativo não identificado.")
+
+        return redirect('home')
 
     visitante = get_object_or_404(Visitante, id=id_visitante, condominio=cond)
 
@@ -845,13 +912,25 @@ def registrar_saida(request, id_visitante):
 
 def registrar_encomenda(request):
 
+    if not is_portaria_ou_gestao(request.user):
+
+        messages.error(request, "Sem permissão.")
+
+        return redirect('home')
+
     if request.method == 'POST':
 
         morador_id = request.POST.get('morador_encomenda')
 
         if morador_id:
 
-            cond = get_condominio_porteiro(request.user)
+            cond = get_condominio_porteiro(request)
+
+            if not cond:
+
+                messages.error(request, "Condomínio ativo não identificado.")
+
+                return redirect('/?aba=encomendas')
 
             morador = get_object_or_404(Morador, id=morador_id, condominio=cond)
 
@@ -897,9 +976,21 @@ def registrar_encomenda(request):
 
 def confirmar_entrega(request, id_encomenda):
 
+    if not is_portaria_ou_gestao(request.user):
+
+        messages.error(request, "Sem permissão.")
+
+        return redirect('home')
+
     if request.method == 'POST':
 
-        cond = get_condominio_porteiro(request.user)
+        cond = get_condominio_porteiro(request)
+
+        if not cond:
+
+            messages.error(request, "Condomínio ativo não identificado.")
+
+            return redirect('/?aba=encomendas')
 
         enc = get_object_or_404(Encomenda, id=id_encomenda, condominio=cond)
 
@@ -923,7 +1014,19 @@ def confirmar_entrega(request, id_encomenda):
 
 def marcar_notificado(request, id_encomenda):
 
-    cond = get_condominio_porteiro(request.user)
+    if not is_portaria_ou_gestao(request.user):
+
+        messages.error(request, "Sem permissão.")
+
+        return redirect('home')
+
+    cond = get_condominio_porteiro(request)
+
+    if not cond:
+
+        messages.error(request, "Condomínio ativo não identificado.")
+
+        return redirect('/?aba=encomendas')
 
     enc = get_object_or_404(Encomenda, id=id_encomenda, condominio=cond)
 
@@ -937,13 +1040,21 @@ def marcar_notificado(request, id_encomenda):
 
 def historico_encomendas(request):
 
-    encomendas_list = Encomenda.objects.filter(entregue=True).order_by('-data_entrega')
+    if not is_portaria_ou_gestao(request.user):
 
-    cond = get_condominio_porteiro(request.user)
+        messages.error(request, "Sem permissão.")
+
+        return redirect('home')
+
+    cond = get_condominio_porteiro(request)
 
     if cond:
 
-        encomendas_list = encomendas_list.filter(condominio=cond)
+        encomendas_list = Encomenda.objects.filter(entregue=True, condominio=cond).order_by('-data_entrega')
+
+    else:
+
+        encomendas_list = Encomenda.objects.none()
 
     busca = request.GET.get('busca')
 
@@ -1005,15 +1116,25 @@ def historico_encomendas(request):
 
 def registrar_solicitacao(request):
 
+    if not is_portaria_ou_gestao(request.user):
+
+        messages.error(request, "Sem permissão.")
+
+        return redirect('home')
+
     if request.method == 'POST':
 
         morador_id = request.POST.get('morador_solicitacao')
 
-        cond = get_condominio_porteiro(request.user)
+        cond = get_condominio_porteiro(request)
+
+        if not cond:
+
+            messages.error(request, "Condomínio ativo não identificado.")
+
+            return redirect('/?aba=solicitacoes')
 
         morador = get_object_or_404(Morador, id=morador_id, condominio=cond) if morador_id else None
-
-        cond = (morador.condominio if morador and morador.condominio else cond)
 
         solicitacao = Solicitacao.objects.create(
 
@@ -1075,17 +1196,22 @@ def registrar_solicitacao(request):
 
 def historico_solicitacoes(request):
 
-    cond = get_condominio_porteiro(request.user)
+    if not is_portaria_ou_gestao(request.user):
 
-    solicitacoes_qs = Solicitacao.objects.select_related('morador', 'criado_por').all().order_by('-data_criacao')
+        messages.error(request, "Sem permissão.")
+
+        return redirect('home')
+
+    cond = get_condominio_porteiro(request)
+
     if cond:
-        solicitacoes_qs = solicitacoes_qs.filter(condominio=cond)
+        solicitacoes_qs = Solicitacao.objects.select_related('morador', 'criado_por').filter(condominio=cond).order_by('-data_criacao')
+        reservas_qs = Reserva.objects.select_related('morador', 'area').filter(area__condominio=cond).order_by('-data_criacao')
+    else:
+        solicitacoes_qs = Solicitacao.objects.none()
+        reservas_qs = Reserva.objects.none()
 
     solicitacoes_qs = solicitacoes_qs.exclude(tipo='RECLAMACAO', criado_por__tipo_usuario='morador')
-
-    reservas_qs = Reserva.objects.select_related('morador', 'area').all().order_by('-data_criacao')
-    if cond:
-        reservas_qs = reservas_qs.filter(area__condominio=cond)
 
     busca = request.GET.get('busca')
     if busca:
@@ -1168,11 +1294,21 @@ def historico_solicitacoes(request):
 
 def exportar_relatorio(request):
 
+    if not is_portaria_ou_gestao(request.user):
+
+        return HttpResponse("Sem permissão.", status=403)
+
+    cond = get_condominio_porteiro(request)
+
+    if not cond:
+
+        return HttpResponse("Condomínio ativo não identificado.", status=403)
+
     data_inicio = request.GET.get('data_inicio')
 
     data_fim = request.GET.get('data_fim')
 
-    visitantes = Visitante.objects.all().order_by('-horario_chegada')
+    visitantes = Visitante.objects.filter(condominio=cond).order_by('-horario_chegada')
 
     if data_inicio and data_fim:
 
@@ -1208,11 +1344,21 @@ def exportar_relatorio(request):
 
 def exportar_relatorio_encomendas(request):
 
+    if not is_portaria_ou_gestao(request.user):
+
+        return HttpResponse("Sem permissão.", status=403)
+
+    cond = get_condominio_porteiro(request)
+
+    if not cond:
+
+        return HttpResponse("Condomínio ativo não identificado.", status=403)
+
     data_inicio = request.GET.get('data_inicio')
 
     data_fim = request.GET.get('data_fim')
 
-    encomendas = Encomenda.objects.all().order_by('-data_chegada')
+    encomendas = Encomenda.objects.filter(condominio=cond).order_by('-data_chegada')
 
     if data_inicio and data_fim:
 
@@ -1247,20 +1393,21 @@ def exportar_relatorio_encomendas(request):
 @login_required
 
 def exportar_relatorio_solicitacoes(request):
+    if not is_portaria_ou_gestao(request.user):
+        return HttpResponse("Sem permissão.", status=403)
+
     data_inicio = request.GET.get('data_inicio')
     data_fim = request.GET.get('data_fim')
     tipo = request.GET.get('tipo_filtro')
-    cond = get_condominio_porteiro(request.user)
+    cond = get_condominio_porteiro(request)
+    if not cond:
+        return HttpResponse("Condomínio ativo não identificado.", status=403)
 
-    solicitacoes_qs = Solicitacao.objects.select_related('morador', 'criado_por').all().order_by('-data_criacao')
-    if cond:
-        solicitacoes_qs = solicitacoes_qs.filter(condominio=cond)
+    solicitacoes_qs = Solicitacao.objects.select_related('morador', 'criado_por').filter(condominio=cond).order_by('-data_criacao')
 
     solicitacoes_qs = solicitacoes_qs.exclude(tipo='RECLAMACAO', criado_por__tipo_usuario='morador')
 
-    reservas_qs = Reserva.objects.select_related('morador', 'area').all().order_by('-data_criacao')
-    if cond:
-        reservas_qs = reservas_qs.filter(area__condominio=cond)
+    reservas_qs = Reserva.objects.select_related('morador', 'area').filter(area__condominio=cond).order_by('-data_criacao')
 
     if data_inicio and data_fim:
         from datetime import datetime, timedelta
@@ -1316,13 +1463,19 @@ def api_moradores_offline(request):
 
     pass
 
-    cond = get_condominio_porteiro(request.user)
+    if not is_portaria_ou_gestao(request.user):
 
-    qs = Morador.objects.all().order_by('bloco', 'apartamento')
+        return JsonResponse({'error': 'Não autorizado'}, status=403)
+
+    cond = get_condominio_porteiro(request)
 
     if cond:
 
-        qs = qs.filter(condominio=cond)
+        qs = Morador.objects.filter(condominio=cond).order_by('bloco', 'apartamento')
+
+    else:
+
+        qs = Morador.objects.none()
 
     moradores = qs.values('id', 'nome', 'bloco', 'apartamento', 'telefone')
 
@@ -1335,6 +1488,10 @@ def api_moradores_offline(request):
 def api_sync_offline(request):
 
     pass
+
+    if not is_portaria_ou_gestao(request.user):
+
+        return JsonResponse({'error': 'Não autorizado'}, status=403)
 
     if request.method != 'POST':
 
@@ -1350,7 +1507,11 @@ def api_sync_offline(request):
 
     resultados = {'visitantes_criados': 0, 'encomendas_criadas': 0, 'solicitacoes_criadas': 0, 'erros': []}
 
-    cond = get_condominio_porteiro(request.user)
+    cond = get_condominio_porteiro(request)
+
+    if not cond:
+
+        return JsonResponse({'error': 'Condomínio ativo não identificado.'}, status=403)
 
     for i, v in enumerate(data.get('visitantes', [])):
 
@@ -1362,7 +1523,7 @@ def api_sync_offline(request):
 
                 morador = get_object_or_404(Morador, id=v['morador_id'], condominio=cond)
 
-            condominio_reg = (morador.condominio if morador and morador.condominio else cond)
+            condominio_reg = cond
 
             Visitante.objects.create(
 
@@ -1398,7 +1559,7 @@ def api_sync_offline(request):
 
             morador = get_object_or_404(Morador, id=e['morador_id'], condominio=cond)
 
-            condominio_reg = morador.condominio or cond
+            condominio_reg = cond
 
             Encomenda.objects.create(
 
@@ -1432,7 +1593,7 @@ def api_sync_offline(request):
 
             solicitacao = Solicitacao.objects.create(
 
-                condominio=(morador.condominio if morador and morador.condominio else cond),
+                condominio=cond,
 
                 tipo=s.get('tipo', 'OUTRO'),
 

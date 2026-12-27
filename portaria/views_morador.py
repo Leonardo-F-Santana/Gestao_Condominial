@@ -19,6 +19,8 @@ from .models import (
 
 )
 
+from .utils import resolver_condominio_ativo
+
 from django.db.models import Q
 
 import json
@@ -85,21 +87,7 @@ def get_condominio_ativo(request):
 
     pass
 
-    condominio_id = request.session.get('condominio_ativo_id')
-
-    if condominio_id and request.user.is_authenticated:
-
-        c = request.user.condominios.filter(id=condominio_id).first()
-
-        if c: return c
-
-    morador = get_morador_ativo(request)
-
-    if morador:
-
-        return morador.condominio
-
-    return None
+    return resolver_condominio_ativo(request)
 
 def notificar_sindicos_do_condominio(condominio, tipo, titulo, mensagem, link):
 
@@ -237,7 +225,7 @@ def portal_home(request):
 
     ).order_by('-data_criacao')[:5]
 
-    avisos = Aviso.objects.filter(ativo=True)[:3]
+    avisos = Aviso.objects.filter(condominio=morador.condominio, ativo=True)[:3]
 
     cobrancas_pendentes = Cobranca.objects.filter(
 
@@ -916,11 +904,19 @@ def mensagens(request):
 
     condominio = morador.condominio
 
+    if not condominio:
+
+        messages.error(request, 'Condomínio não identificado.')
+
+        return redirect('morador_home')
+
     if request.method == 'POST':
 
         destinatario_id = request.POST.get('destinatario_id')
 
         conteudo = request.POST.get('conteudo', '').strip()
+
+        resposta_a_id = request.POST.get('resposta_a')
 
         if destinatario_id and conteudo:
 
@@ -928,7 +924,47 @@ def mensagens(request):
 
             User = get_user_model()
 
-            destinatario = get_object_or_404(User, id=destinatario_id)
+            destinatario = User.objects.filter(
+
+                Q(condominios=condominio)
+
+                | Q(sindico__condominio=condominio)
+
+                | Q(porteiro_perfil__condominio=condominio),
+
+                id=destinatario_id,
+
+                tipo_usuario__in=['sindico', 'porteiro'],
+
+            ).exclude(id=usuario.id).distinct().first()
+
+            if not destinatario:
+
+                messages.error(request, 'Destinatário inválido para o seu condomínio.')
+
+                return redirect('morador_mensagens')
+
+            reply_to = None
+
+            if resposta_a_id:
+
+                reply_to = Mensagem.objects.filter(
+
+                    id=resposta_a_id,
+
+                    condominio=condominio,
+
+                ).filter(
+
+                    Q(remetente=usuario) | Q(destinatario=usuario)
+
+                ).first()
+
+                if not reply_to:
+
+                    messages.error(request, 'Mensagem de referência inválida.')
+
+                    return redirect('morador_mensagens')
 
             Mensagem.objects.create(
 
@@ -938,7 +974,9 @@ def mensagens(request):
 
                 destinatario=destinatario,
 
-                conteudo=conteudo
+                conteudo=conteudo,
+
+                resposta_a=reply_to
 
             )
 
@@ -964,11 +1002,13 @@ def mensagens(request):
 
             messages.error(request, 'Destinatário e conteúdo são obrigatórios.')
 
-    Mensagem.objects.filter(destinatario=usuario, lida=False).update(lida=True)
+    Mensagem.objects.filter(condominio=condominio, destinatario=usuario, lida=False).update(lida=True)
 
     mensagens_list = Mensagem.objects.filter(
 
-        Q(remetente=usuario) | Q(destinatario=usuario)
+        Q(remetente=usuario) | Q(destinatario=usuario),
+
+        condominio=condominio
 
     ).select_related('remetente', 'destinatario').order_by('-data_envio')
 
@@ -978,11 +1018,15 @@ def mensagens(request):
 
     destinatarios_possiveis = User.objects.filter(
 
-        condominios=condominio,
+        Q(condominios=condominio)
+
+        | Q(sindico__condominio=condominio)
+
+        | Q(porteiro_perfil__condominio=condominio),
 
         tipo_usuario__in=['sindico', 'porteiro']
 
-    ).exclude(id=usuario.id)
+    ).exclude(id=usuario.id).distinct()
 
     conversas = {}
 

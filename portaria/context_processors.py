@@ -1,6 +1,7 @@
 from django.conf import settings
 
 from .models import Notificacao
+from .utils import resolver_condominio_ativo
 
 def condominio_info(request):
 
@@ -8,17 +9,7 @@ def condominio_info(request):
 
     if request.user.is_authenticated:
 
-        condominio_id = request.session.get('condominio_ativo_id')
-
-        if condominio_id:
-
-            condominio = request.user.condominios.filter(id=condominio_id).first()
-
-            if condominio:
-
-                return {'condominio_atual': condominio}
-
-        condominio = getattr(request.user, 'get_condominio_ativo', None)
+        condominio = resolver_condominio_ativo(request)
 
         if condominio:
 

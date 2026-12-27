@@ -9,19 +9,20 @@ from portaria.models_zelador import (
     ChecklistZelador, AgendaZelador, 
     LivroOcorrenciaZelador, PrestadorServicoZelador, EstoqueZelador
 )
+from portaria.utils import resolver_condominio_ativo
 
 def is_zelador(user):
     return user.is_authenticated and getattr(user, 'tipo_usuario', '') == 'zelador'
 
-def get_condominio(user):
-    return user.get_condominio_ativo
+def get_condominio(request):
+    return resolver_condominio_ativo(request)
 
 @login_required
 def zelador_home(request):
     if not is_zelador(request.user):
         return redirect('home')
 
-    cond = get_condominio(request.user)
+    cond = get_condominio(request)
     if not cond:
         messages.error(request, 'Usuário zelador não associado a nenhum condomínio.')
         return redirect('login')
@@ -57,7 +58,10 @@ def zelador_notificacoes(request):
 @login_required
 def checklists_zelador(request):
     if not is_zelador(request.user): return redirect('home')
-    cond = get_condominio(request.user)
+    cond = get_condominio(request)
+    if not cond:
+        messages.error(request, 'Usuário zelador não associado a nenhum condomínio.')
+        return redirect('zelador_home')
 
     if request.method == 'POST':
         titulo = request.POST.get('titulo')
@@ -74,7 +78,11 @@ def checklists_zelador(request):
 @login_required
 def concluir_checklist(request, pk):
     if not is_zelador(request.user): return redirect('home')
-    chk = get_object_or_404(ChecklistZelador, pk=pk, condominio=get_condominio(request.user))
+    cond = get_condominio(request)
+    if not cond:
+        messages.error(request, 'Usuário zelador não associado a nenhum condomínio.')
+        return redirect('zelador_home')
+    chk = get_object_or_404(ChecklistZelador, pk=pk, condominio=cond)
     chk.concluido = True
     from django.utils import timezone
     chk.data_conclusao = timezone.now()
@@ -85,7 +93,10 @@ def concluir_checklist(request, pk):
 @login_required
 def ordens_servico_zelador(request):
     if not is_zelador(request.user): return redirect('home')
-    cond = get_condominio(request.user)
+    cond = get_condominio(request)
+    if not cond:
+        messages.error(request, 'Usuário zelador não associado a nenhum condomínio.')
+        return redirect('zelador_home')
 
     if request.method == 'POST':
         try:
@@ -113,7 +124,11 @@ def ordens_servico_zelador(request):
 @login_required
 def mudar_status_os(request, pk):
     if not is_zelador(request.user): return redirect('home')
-    os = get_object_or_404(OrdemServico, pk=pk, condominio=get_condominio(request.user))
+    cond = get_condominio(request)
+    if not cond:
+        messages.error(request, 'Usuário zelador não associado a nenhum condomínio.')
+        return redirect('zelador_home')
+    os = get_object_or_404(OrdemServico, pk=pk, condominio=cond)
     if os.status == 'Concluída':
         messages.error(request, 'Esta O.S. já está concluída e não pode ser alterada.')
         return redirect('zelador_os')
@@ -156,7 +171,10 @@ def mudar_status_os(request, pk):
 @login_required
 def agenda_zelador(request):
     if not is_zelador(request.user): return redirect('home')
-    cond = get_condominio(request.user)
+    cond = get_condominio(request)
+    if not cond:
+        messages.error(request, 'Usuário zelador não associado a nenhum condomínio.')
+        return redirect('zelador_home')
 
     if request.method == 'POST':
         titulo = request.POST.get('titulo')
@@ -174,7 +192,10 @@ def agenda_zelador(request):
 @login_required
 def livro_ocorrencias_zelador(request):
     if not is_zelador(request.user): return redirect('home')
-    cond = get_condominio(request.user)
+    cond = get_condominio(request)
+    if not cond:
+        messages.error(request, 'Usuário zelador não associado a nenhum condomínio.')
+        return redirect('zelador_home')
 
     if request.method == 'POST':
         try:
@@ -214,7 +235,10 @@ def livro_ocorrencias_zelador(request):
 @login_required
 def avisos_zelador(request):
     if not is_zelador(request.user): return redirect('home')
-    cond = get_condominio(request.user)
+    cond = get_condominio(request)
+    if not cond:
+        messages.error(request, 'Usuário zelador não associado a nenhum condomínio.')
+        return redirect('zelador_home')
 
     if request.method == 'POST':
         titulo = request.POST.get('titulo')
@@ -232,7 +256,10 @@ def avisos_zelador(request):
 @login_required
 def prestadores_zelador(request):
     if not is_zelador(request.user): return redirect('home')
-    cond = get_condominio(request.user)
+    cond = get_condominio(request)
+    if not cond:
+        messages.error(request, 'Usuário zelador não associado a nenhum condomínio.')
+        return redirect('zelador_home')
 
     if request.method == 'POST':
         nome = request.POST.get('nome')
@@ -251,7 +278,10 @@ def prestadores_zelador(request):
 @login_required
 def estoque_zelador(request):
     if not is_zelador(request.user): return redirect('home')
-    cond = get_condominio(request.user)
+    cond = get_condominio(request)
+    if not cond:
+        messages.error(request, 'Usuário zelador não associado a nenhum condomínio.')
+        return redirect('zelador_home')
     from django.db.models import F
 
     if request.method == 'POST':
@@ -270,7 +300,11 @@ def estoque_zelador(request):
 @login_required
 def atualizar_estoque(request, pk):
     if not is_zelador(request.user): return redirect('home')
-    item = get_object_or_404(EstoqueZelador, pk=pk, condominio=get_condominio(request.user))
+    cond = get_condominio(request)
+    if not cond:
+        messages.error(request, 'Usuário zelador não associado a nenhum condomínio.')
+        return redirect('zelador_home')
+    item = get_object_or_404(EstoqueZelador, pk=pk, condominio=cond)
     qtd = request.POST.get('quantidade_atual')
     if qtd is not None:
         item.quantidade_atual = int(qtd)
@@ -284,7 +318,7 @@ def perfil_zelador(request):
         return redirect('home')
         
     usuario = request.user
-    condominio = get_condominio(usuario)
+    condominio = get_condominio(request)
 
     if request.method == 'POST':
         action = request.POST.get('action')

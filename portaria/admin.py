@@ -24,6 +24,8 @@ from .models import (
 
 from .forms import CustomUserChangeForm, CustomUserCreationForm
 
+from .utils import resolver_condominio_ativo
+
 User = get_user_model()
 
 admin.site.unregister(Group)
@@ -40,9 +42,11 @@ class TenantAdminMixin:
 
             return qs                    
 
-        if hasattr(request.user, 'condominio') and request.user.condominio:
+        condominio_ativo = resolver_condominio_ativo(request)
 
-            return qs.filter(condominio=request.user.condominio)
+        if condominio_ativo:
+
+            return qs.filter(condominio=condominio_ativo)
 
         return qs.none()
 
@@ -52,21 +56,35 @@ class TenantAdminMixin:
 
             if hasattr(obj, 'condominio_id') and obj.condominio_id is None:
 
-                obj.condominio = request.user.condominio
+                obj.condominio = resolver_condominio_ativo(request)
 
         super().save_model(request, obj, form, change)
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
 
-        if not request.user.is_superuser and hasattr(request.user, 'condominio') and request.user.condominio:
+        if not request.user.is_superuser:
+
+            condominio_ativo = resolver_condominio_ativo(request)
 
             if db_field.name == "morador":
 
-                kwargs["queryset"] = Morador.objects.filter(condominio=request.user.condominio)
+                kwargs["queryset"] = (
+
+                    Morador.objects.filter(condominio=condominio_ativo)
+
+                    if condominio_ativo else Morador.objects.none()
+
+                )
 
             if db_field.name == "condominio":
 
-                kwargs["queryset"] = Condominio.objects.filter(id=request.user.condominio.id)
+                kwargs["queryset"] = (
+
+                    Condominio.objects.filter(id=condominio_ativo.id)
+
+                    if condominio_ativo else Condominio.objects.none()
+
+                )
 
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
@@ -261,7 +279,7 @@ class UserAdmin(BaseUserAdmin, ModelAdmin):
 
             return qs
 
-        condominio_ativo = getattr(request.user, 'get_condominio_ativo', None)
+        condominio_ativo = resolver_condominio_ativo(request)
 
         if condominio_ativo:
 
@@ -467,7 +485,7 @@ class MoradorAdmin(TenantAdminMixin, ModelAdmin):
 
             )
 
-            cond = obj.condominio if obj.condominio else request.user.get_condominio_ativo
+            cond = obj.condominio if obj.condominio else resolver_condominio_ativo(request)
 
             if cond:
 
