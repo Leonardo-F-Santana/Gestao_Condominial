@@ -346,10 +346,18 @@ const OfflineEngine = (function () {
         const alerta = document.createElement('div');
         alerta.className = `alert alert-${tipo} alert-dismissible fade show`;
         alerta.setAttribute('role', 'alert');
-        alerta.innerHTML = `
-            <strong>${tipo === 'success' ? '✅' : tipo === 'warning' ? '⚠️' : '❌'}</strong> ${mensagem}
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        `;
+
+        const strongIcon = document.createElement('strong');
+        strongIcon.textContent = tipo === 'success' ? '✅' : tipo === 'warning' ? '⚠️' : '❌';
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'btn-close';
+        closeBtn.setAttribute('data-bs-dismiss', 'alert');
+
+        alerta.appendChild(strongIcon);
+        alerta.appendChild(document.createTextNode(' ' + String(mensagem || '')));
+        alerta.appendChild(closeBtn);
         container.insertBefore(alerta, container.firstChild);
 
         

@@ -191,34 +191,44 @@ document.addEventListener("DOMContentLoaded", function() {
     const apartamentoSelect = document.getElementById('apartamentoSelect');
     const moradorSelect = document.getElementById('moradorSelect');
 
+    function definirOpcaoUnica(selectEl, texto) {
+        selectEl.textContent = '';
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = texto;
+        selectEl.appendChild(opt);
+    }
+
     blocoSelect.addEventListener('change', function() {
         const bloco = this.value;
         
-        
-        apartamentoSelect.innerHTML = '<option value="">Carregando...</option>';
+        definirOpcaoUnica(apartamentoSelect, 'Carregando...');
         apartamentoSelect.disabled = true;
         
-        moradorSelect.innerHTML = '<option value="">Selecione o Apto primeiro</option>';
+        definirOpcaoUnica(moradorSelect, 'Selecione o Apto primeiro');
         moradorSelect.disabled = true;
 
         if (bloco) {
             fetch(`/sindico/api/buscar-moradores/?bloco=${encodeURIComponent(bloco)}`)
                 .then(response => response.json())
                 .then(data => {
-                    apartamentoSelect.innerHTML = '<option value="">Selecione o Apto...</option>';
+                    definirOpcaoUnica(apartamentoSelect, 'Selecione o Apto...');
                     if (data.apartamentos && data.apartamentos.length > 0) {
                         data.apartamentos.forEach(apto => {
-                            apartamentoSelect.innerHTML += `<option value="${apto}">${apto}</option>`;
+                            const opt = document.createElement('option');
+                            opt.value = String(apto);
+                            opt.textContent = String(apto);
+                            apartamentoSelect.appendChild(opt);
                         });
                         apartamentoSelect.disabled = false;
                     } else {
-                        apartamentoSelect.innerHTML = '<option value="">Vazio</option>';
+                        definirOpcaoUnica(apartamentoSelect, 'Vazio');
                     }
                 }).catch(error => {
-                    apartamentoSelect.innerHTML = '<option value="">Erro</option>';
+                    definirOpcaoUnica(apartamentoSelect, 'Erro');
                 });
         } else {
-            apartamentoSelect.innerHTML = '<option value="">Selecione o Bloco primeiro</option>';
+            definirOpcaoUnica(apartamentoSelect, 'Selecione o Bloco primeiro');
         }
     });
 
@@ -226,27 +236,30 @@ document.addEventListener("DOMContentLoaded", function() {
         const bloco = blocoSelect.value;
         const apartamento = this.value;
 
-        moradorSelect.innerHTML = '<option value="">Carregando...</option>';
+        definirOpcaoUnica(moradorSelect, 'Carregando...');
         moradorSelect.disabled = true;
 
         if (bloco && apartamento) {
             fetch(`/sindico/api/buscar-moradores/?bloco=${encodeURIComponent(bloco)}&apartamento=${encodeURIComponent(apartamento)}`)
                 .then(response => response.json())
                 .then(data => {
-                    moradorSelect.innerHTML = '<option value="">Selecione o Morador...</option>';
+                    definirOpcaoUnica(moradorSelect, 'Selecione o Morador...');
                     if (data.moradores && data.moradores.length > 0) {
                         data.moradores.forEach(morador => {
-                            moradorSelect.innerHTML += `<option value="${morador.id}">${morador.nome}</option>`;
+                            const opt = document.createElement('option');
+                            opt.value = String(morador.id);
+                            opt.textContent = morador.nome;
+                            moradorSelect.appendChild(opt);
                         });
                         moradorSelect.disabled = false;
                     } else {
-                        moradorSelect.innerHTML = '<option value="">Vazio</option>';
+                        definirOpcaoUnica(moradorSelect, 'Vazio');
                     }
                 }).catch(error => {
-                    moradorSelect.innerHTML = '<option value="">Erro</option>';
+                    definirOpcaoUnica(moradorSelect, 'Erro');
                 });
         } else {
-            moradorSelect.innerHTML = '<option value="">Selecione o Apto primeiro</option>';
+            definirOpcaoUnica(moradorSelect, 'Selecione o Apto primeiro');
         }
     });
 });

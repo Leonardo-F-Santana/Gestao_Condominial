@@ -776,6 +776,8 @@ def fazer_reserva(request, area_id):
 
         'reservas_existentes': reservas_existentes,
 
+        'datas_bloqueadas': datas_bloqueadas_str,
+
         'datas_bloqueadas_json': datas_bloqueadas_str,
 
     }

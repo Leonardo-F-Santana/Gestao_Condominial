@@ -105,12 +105,23 @@
                         <div class="mb-3 border border-info rounded p-3 bg-info bg-opacity-10">
                             <label class="form-label label-uppercase-sm text-info fw-bold"><i class="bi bi-clipboard-list"></i> Lista de Convidados (Auditoria)</label>
                             <div class="txt-085 text-secondary mb-2" style="font-size: 0.75rem;">Modo visualização.</div>
-                            <div class="mt-2 d-flex flex-wrap gap-1" id="sindico_convidados_{{ r.id }}">
+                            <div class="mt-2 d-flex flex-wrap gap-1" id="sindico_convidados_{{ r.id }}" data-convidados="{{ r.lista_convidados|default_if_none:'' }}">
                                 <script>
                                     document.addEventListener("DOMContentLoaded", function() {
-                                        let nomes = "{{ r.lista_convidados }}".split(',').map(n => n.trim()).filter(n => n);
-                                        let html = nomes.map(n => `<span class="badge bg-white text-dark border px-2 py-1"><i class="bi bi-person-check text-success me-1"></i> ${n}</span>`).join('');
-                                        document.getElementById('sindico_convidados_{{ r.id }}').innerHTML = html;
+                                        const container = document.getElementById('sindico_convidados_{{ r.id }}');
+                                        if (!container) return;
+                                        const raw = container.getAttribute('data-convidados') || '';
+                                        const nomes = raw.split(',').map(n => n.trim()).filter(n => n);
+                                        container.textContent = '';
+                                        nomes.forEach(n => {
+                                            const badge = document.createElement('span');
+                                            badge.className = 'badge bg-white text-dark border px-2 py-1';
+                                            const icon = document.createElement('i');
+                                            icon.className = 'bi bi-person-check text-success me-1';
+                                            badge.appendChild(icon);
+                                            badge.appendChild(document.createTextNode(' ' + n));
+                                            container.appendChild(badge);
+                                        });
                                     });
                                 </script>
                             </div>

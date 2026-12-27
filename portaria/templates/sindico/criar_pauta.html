@@ -176,7 +176,9 @@ function addOpcao() {
     btn.className = 'btn btn-outline-danger';
     btn.type = 'button';
     btn.title = 'Remover esta opção';
-    btn.innerHTML = '<i class="bi bi-trash"></i>';
+    const trashIcon = document.createElement('i');
+    trashIcon.className = 'bi bi-trash';
+    btn.appendChild(trashIcon);
     btn.onclick = function() {
         wrapper.remove();
     };
@@ -273,22 +275,53 @@ function carregarGrafico() {
 
         // Adiciona listagem de votos por opção e o total de votantes abaixo do gráfico
         const totalVotos = votos.reduce((acc, curr) => acc + curr, 0);
-        let detalhesHtml = '<ul class="list-group mb-3 shadow-sm" style="border-radius: 10px; overflow: hidden;">';
-        
+        const detalhesDiv = document.getElementById('detalhes-votos');
+        detalhesDiv.textContent = '';
+
+        const ulResultados = document.createElement('ul');
+        ulResultados.className = 'list-group mb-3 shadow-sm';
+        ulResultados.style.borderRadius = '10px';
+        ulResultados.style.overflow = 'hidden';
+
         data.resultados.forEach((r, index) => {
             const cor = bgColors[index];
-            detalhesHtml += `
-                <li class="list-group-item d-flex justify-content-between align-items-center" style="border-left: 5px solid ${cor};">
-                    <span style="font-weight: 600; color: #475569;">${r.texto}</span>
-                    <span class="badge rounded-pill" style="background-color: ${cor}; font-size: 0.95rem; padding: 0.5em 0.8em;">${r.votos} voto(s)</span>
-                </li>`;
+            const li = document.createElement('li');
+            li.className = 'list-group-item d-flex justify-content-between align-items-center';
+            li.style.borderLeft = `5px solid ${cor}`;
+
+            const spanTexto = document.createElement('span');
+            spanTexto.style.fontWeight = '600';
+            spanTexto.style.color = '#475569';
+            spanTexto.textContent = r.texto;
+
+            const spanBadge = document.createElement('span');
+            spanBadge.className = 'badge rounded-pill';
+            spanBadge.style.backgroundColor = cor;
+            spanBadge.style.fontSize = '0.95rem';
+            spanBadge.style.padding = '0.5em 0.8em';
+            spanBadge.textContent = `${Number(r.votos) || 0} voto(s)`;
+
+            li.appendChild(spanTexto);
+            li.appendChild(spanBadge);
+            ulResultados.appendChild(li);
         });
-        
-        detalhesHtml += '</ul>';
-        detalhesHtml += `<p class="text-center fw-bold mt-4 p-3 rounded" style="background-color: #f8fafc; color: #334155; font-size: 1.1rem; border: 1px solid #e2e8f0;">Total de Votantes: <span style="color: #0284c7; font-size: 1.3rem;">${totalVotos}</span></p>`;
-        
-        const detalhesDiv = document.getElementById('detalhes-votos');
-        detalhesDiv.innerHTML = detalhesHtml;
+
+        const pTotal = document.createElement('p');
+        pTotal.className = 'text-center fw-bold mt-4 p-3 rounded';
+        pTotal.style.backgroundColor = '#f8fafc';
+        pTotal.style.color = '#334155';
+        pTotal.style.fontSize = '1.1rem';
+        pTotal.style.border = '1px solid #e2e8f0';
+        pTotal.appendChild(document.createTextNode('Total de Votantes: '));
+
+        const spanTotalValor = document.createElement('span');
+        spanTotalValor.style.color = '#0284c7';
+        spanTotalValor.style.fontSize = '1.3rem';
+        spanTotalValor.textContent = String(totalVotos);
+        pTotal.appendChild(spanTotalValor);
+
+        detalhesDiv.appendChild(ulResultados);
+        detalhesDiv.appendChild(pTotal);
         detalhesDiv.style.display = 'block';
 
         let containerTabela = document.getElementById('tabela-votos-aberta');
@@ -298,41 +331,95 @@ function carregarGrafico() {
             containerTabela.className = 'mt-4';
             detalhesDiv.parentNode.appendChild(containerTabela);
         }
+        containerTabela.textContent = '';
 
         if (data.voto_secreto) {
-            containerTabela.innerHTML = `
-                <div class="alert text-center mt-4 border-0" style="background-color: #fef9c3; color: #854d0e; border-radius: 8px;">
-                    <i class="bi bi-shield-lock-fill me-2 fs-5 align-middle"></i> 
-                    <strong>Votação Secreta</strong><br>A identidade dos eleitores foi ocultada automaticamente para manter o sigilo.
-                </div>
-            `;
+            const alertDiv = document.createElement('div');
+            alertDiv.className = 'alert text-center mt-4 border-0';
+            alertDiv.style.backgroundColor = '#fef9c3';
+            alertDiv.style.color = '#854d0e';
+            alertDiv.style.borderRadius = '8px';
+
+            const lockIcon = document.createElement('i');
+            lockIcon.className = 'bi bi-shield-lock-fill me-2 fs-5 align-middle';
+            const strongEl = document.createElement('strong');
+            strongEl.textContent = 'Votação Secreta';
+
+            alertDiv.appendChild(lockIcon);
+            alertDiv.appendChild(document.createTextNode(' '));
+            alertDiv.appendChild(strongEl);
+            alertDiv.appendChild(document.createElement('br'));
+            alertDiv.appendChild(document.createTextNode('A identidade dos eleitores foi ocultada automaticamente para manter o sigilo.'));
+            containerTabela.appendChild(alertDiv);
         } else {
-            let tabelaHtml = `
-                <div class="table-responsive mt-3 shadow-sm" style="border-radius: 8px; overflow: hidden; border: 1px solid #e2e8f0;">
-                    <table class="table table-sm table-borderless table-striped text-center align-middle mb-0" style="background-color: rgba(255, 255, 255, 0.5);">
-                        <thead style="background-color: #f8fafc; border-bottom: 2px solid #e2e8f0;">
-                            <tr>
-                                <th class="py-2" style="color: #475569;">Unidade</th>
-                                <th class="py-2" style="color: #475569;">Voto</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-            `;
+            const h6Titulo = document.createElement('h6');
+            h6Titulo.className = 'mt-4 mb-2 text-center fw-bold';
+            h6Titulo.style.color = '#334155';
+            const peopleIcon = document.createElement('i');
+            peopleIcon.className = 'bi bi-people-fill me-2';
+            peopleIcon.style.color = '#64748b';
+            h6Titulo.appendChild(peopleIcon);
+            h6Titulo.appendChild(document.createTextNode('Relação de Votantes (Aberta)'));
+
+            const tableWrapper = document.createElement('div');
+            tableWrapper.className = 'table-responsive mt-3 shadow-sm';
+            tableWrapper.style.borderRadius = '8px';
+            tableWrapper.style.overflow = 'hidden';
+            tableWrapper.style.border = '1px solid #e2e8f0';
+
+            const table = document.createElement('table');
+            table.className = 'table table-sm table-borderless table-striped text-center align-middle mb-0';
+            table.style.backgroundColor = 'rgba(255, 255, 255, 0.5)';
+
+            const thead = document.createElement('thead');
+            thead.style.backgroundColor = '#f8fafc';
+            thead.style.borderBottom = '2px solid #e2e8f0';
+            const trHead = document.createElement('tr');
+            ['Unidade', 'Voto'].forEach(colTexto => {
+                const th = document.createElement('th');
+                th.className = 'py-2';
+                th.style.color = '#475569';
+                th.textContent = colTexto;
+                trHead.appendChild(th);
+            });
+            thead.appendChild(trHead);
+
+            const tbody = document.createElement('tbody');
             if (data.votos_detalhados && data.votos_detalhados.length > 0) {
                 data.votos_detalhados.forEach(v => {
-                    const bloco = v.bloco ? `${v.bloco} - ` : '';
-                    tabelaHtml += `
-                        <tr>
-                            <td class="fw-bold py-2" style="color: #334155;">${bloco}Apto ${v.apartamento}</td>
-                            <td class="py-2"><span class="badge bg-light text-dark border px-3 py-2">${v.opcao_texto}</span></td>
-                        </tr>
-                    `;
+                    const tr = document.createElement('tr');
+                    const tdUnidade = document.createElement('td');
+                    tdUnidade.className = 'fw-bold py-2';
+                    tdUnidade.style.color = '#334155';
+                    const prefixoBloco = v.bloco ? `${v.bloco} - ` : '';
+                    tdUnidade.textContent = `${prefixoBloco}Apto ${v.apartamento}`;
+
+                    const tdVoto = document.createElement('td');
+                    tdVoto.className = 'py-2';
+                    const badgeVoto = document.createElement('span');
+                    badgeVoto.className = 'badge bg-light text-dark border px-3 py-2';
+                    badgeVoto.textContent = v.opcao_texto;
+                    tdVoto.appendChild(badgeVoto);
+
+                    tr.appendChild(tdUnidade);
+                    tr.appendChild(tdVoto);
+                    tbody.appendChild(tr);
                 });
             } else {
-                tabelaHtml += `<tr><td colspan="2" class="text-muted py-3">Nenhum voto registrado ainda.</td></tr>`;
+                const trVazio = document.createElement('tr');
+                const tdVazio = document.createElement('td');
+                tdVazio.colSpan = 2;
+                tdVazio.className = 'text-muted py-3';
+                tdVazio.textContent = 'Nenhum voto registrado ainda.';
+                trVazio.appendChild(tdVazio);
+                tbody.appendChild(trVazio);
             }
-            tabelaHtml += `</tbody></table></div>`;
-            containerTabela.innerHTML = `<h6 class="mt-4 mb-2 text-center fw-bold" style="color: #334155;"><i class="bi bi-people-fill me-2" style="color: #64748b;"></i>Relação de Votantes (Aberta)</h6>` + tabelaHtml;
+
+            table.appendChild(thead);
+            table.appendChild(tbody);
+            tableWrapper.appendChild(table);
+            containerTabela.appendChild(h6Titulo);
+            containerTabela.appendChild(tableWrapper);
         }
 
     })
@@ -419,9 +506,13 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             
             // Carrega via AJAX
-            listaContainer.insertAdjacentHTML('beforeend', `<div id="loading_ajax" class="text-center small text-muted my-2">Carregando bloco ${bloco}...</div>`);
+            const loadingDiv = document.createElement('div');
+            loadingDiv.id = 'loading_ajax';
+            loadingDiv.className = 'text-center small text-muted my-2';
+            loadingDiv.textContent = `Carregando bloco ${bloco}...`;
+            listaContainer.appendChild(loadingDiv);
             
-            fetch(`/sindico/api/moradores-bloco/?bloco=${bloco}`)
+            fetch(`/sindico/api/moradores-bloco/?bloco=${encodeURIComponent(bloco)}`)
                 .then(r => r.json())
                 .then(data => {
                     document.getElementById('loading_ajax')?.remove();
@@ -429,18 +520,31 @@ document.addEventListener('DOMContentLoaded', function() {
                     const divBloco = document.createElement('div');
                     divBloco.className = 'grupo-bloco';
                     
-                    if(data.moradores.length === 0) {
-                        divBloco.innerHTML = '<span class="text-muted small">Nenhum morador apto encontrado.</span>';
+                    if (!data.moradores || data.moradores.length === 0) {
+                        const emptySpan = document.createElement('span');
+                        emptySpan.className = 'text-muted small';
+                        emptySpan.textContent = 'Nenhum morador apto encontrado.';
+                        divBloco.appendChild(emptySpan);
                     } else {
                         data.moradores.forEach(m => {
-                            divBloco.innerHTML += `
-                                <div class="form-check morador-item">
-                                    <input class="form-check-input" type="checkbox" name="votos_autorizados" value="${m.id}" id="morador_${m.id}">
-                                    <label class="form-check-label" for="morador_${m.id}">
-                                        ${m.nome} (Apto ${m.apartamento} Bloco ${bloco})
-                                    </label>
-                                </div>
-                            `;
+                            const itemDiv = document.createElement('div');
+                            itemDiv.className = 'form-check morador-item';
+
+                            const checkbox = document.createElement('input');
+                            checkbox.className = 'form-check-input';
+                            checkbox.type = 'checkbox';
+                            checkbox.name = 'votos_autorizados';
+                            checkbox.value = String(m.id);
+                            checkbox.id = `morador_${m.id}`;
+
+                            const label = document.createElement('label');
+                            label.className = 'form-check-label';
+                            label.htmlFor = `morador_${m.id}`;
+                            label.textContent = `${m.nome} (Apto ${m.apartamento} Bloco ${bloco})`;
+
+                            itemDiv.appendChild(checkbox);
+                            itemDiv.appendChild(label);
+                            divBloco.appendChild(itemDiv);
                         });
                     }
                     cacheBlocos[bloco] = divBloco;

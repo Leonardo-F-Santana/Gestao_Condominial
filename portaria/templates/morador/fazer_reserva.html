@@ -137,9 +137,11 @@
 {% endblock %}
 
 {% block scripts %}
+{{ datas_bloqueadas|json_script:"datas-bloqueadas-data" }}
 <script>
 (function() {
-    const datasOcupadas = {{ datas_bloqueadas_json|safe }};
+    const datasEl = document.getElementById('datas-bloqueadas-data');
+    const datasOcupadas = datasEl ? JSON.parse(datasEl.textContent) : [];
 
     const inputData = document.getElementById('inputData');
     const feedback = document.getElementById('dataFeedback');
@@ -180,7 +182,18 @@
         tags.forEach((tag, index) => {
             const chip = document.createElement("div");
             chip.className = "chip";
-            chip.innerHTML = `<span>${tag}</span> <span class="chip-remove" data-index="${index}">&times;</span>`;
+
+            const labelSpan = document.createElement("span");
+            labelSpan.textContent = tag;
+
+            const removeSpan = document.createElement("span");
+            removeSpan.className = "chip-remove";
+            removeSpan.setAttribute("data-index", String(index));
+            removeSpan.textContent = "\u00D7";
+
+            chip.appendChild(labelSpan);
+            chip.appendChild(document.createTextNode(" "));
+            chip.appendChild(removeSpan);
             chipsContainer.insertBefore(chip, convidadoInput);
         });
         hiddenInput.value = tags.join(", ");
@@ -208,9 +221,11 @@
 
     chipsContainer.addEventListener("click", function(e) {
         if (e.target.classList.contains("chip-remove")) {
-            const index = e.target.getAttribute("data-index");
-            tags.splice(index, 1);
-            renderChips();
+            const index = parseInt(e.target.getAttribute("data-index"), 10);
+            if (!Number.isNaN(index)) {
+                tags.splice(index, 1);
+                renderChips();
+            }
         }
     });
 

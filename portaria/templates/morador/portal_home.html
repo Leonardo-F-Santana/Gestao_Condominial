@@ -5,7 +5,7 @@
 {% block content %}
 
 <div class="mb-4">
-    <h4 class="fw-bold mb-1 text-white" id="saudacao">
+    <h4 class="fw-bold mb-1 text-white" id="saudacao" data-nome="{{ morador.nome.split.0 }}">
         <span id="emoji-tempo"></span> Olá, {{ morador.nome.split.0 }}!
     </h4>
     <p class="mb-0 small text-white-85">
@@ -317,8 +317,17 @@
         emoji = '🌙';
     }
     
-    elEmoji.textContent = emoji;
-    elSaudacao.innerHTML = '<span id="emoji-tempo">' + emoji + '</span> ' + msg + ', {{ morador.nome.split.0 }}!';
+    if (elSaudacao) {
+        const primeiroNome = elSaudacao.getAttribute('data-nome') || '';
+        elSaudacao.textContent = '';
+        const spanEmoji = document.createElement('span');
+        spanEmoji.id = 'emoji-tempo';
+        spanEmoji.textContent = emoji;
+        elSaudacao.appendChild(spanEmoji);
+        elSaudacao.appendChild(document.createTextNode(' ' + msg + ', ' + primeiroNome + '!'));
+    } else if (elEmoji) {
+        elEmoji.textContent = emoji;
+    }
 
     
     {% if abrir_modal_visitante %}

@@ -250,18 +250,24 @@
 function renderChipsLocal(reservaId) {
     let hiddenInput = document.getElementById('hidden_convidados_' + reservaId);
     let container = document.getElementById('badge_container_' + reservaId);
-    if(!container) return;
+    if (!container || !hiddenInput) return;
     
     let nomes = hiddenInput.value ? hiddenInput.value.split(',').map(n => n.trim()).filter(n => n) : [];
-    container.innerHTML = '';
+    container.textContent = '';
     
     nomes.forEach(nome => {
         let span = document.createElement('span');
         span.className = "badge bg-light border text-dark d-flex align-items-center gap-2 p-2";
-        span.innerHTML = `
-            ${nome} 
-            <i class="bi bi-x-circle-fill text-danger" style="cursor:pointer;" onclick="removerConvidado('${reservaId}', '${nome}')"></i>
-        `;
+        span.appendChild(document.createTextNode(nome + ' '));
+
+        let icon = document.createElement('i');
+        icon.className = "bi bi-x-circle-fill text-danger";
+        icon.style.cursor = "pointer";
+        icon.addEventListener('click', function() {
+            removerConvidado(reservaId, nome);
+        });
+
+        span.appendChild(icon);
         container.appendChild(span);
     });
 }
