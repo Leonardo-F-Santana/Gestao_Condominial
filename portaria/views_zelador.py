@@ -9,7 +9,9 @@ from portaria.models_zelador import (
     ChecklistZelador, AgendaZelador, 
     LivroOcorrenciaZelador, PrestadorServicoZelador, EstoqueZelador
 )
+from django.core.exceptions import ValidationError
 from portaria.utils import resolver_condominio_ativo
+from portaria.validators import validar_upload_imagem
 
 def is_zelador(user):
     return user.is_authenticated and getattr(user, 'tipo_usuario', '') == 'zelador'
@@ -108,8 +110,10 @@ def ordens_servico_zelador(request):
                 condominio=cond, titulo=titulo, descricao=descricao, zelador=request.user
             )
             if foto:
-                if foto.size > 5242880:
-                    messages.error(request, 'A foto excede o limite de 5MB.')
+                try:
+                    validar_upload_imagem(foto, max_mb=5)
+                except ValidationError as e:
+                    messages.error(request, " ".join(e.messages))
                     return redirect('zelador_os')
                 os.foto_conclusao = foto
             os.save()
@@ -146,8 +150,10 @@ def mudar_status_os(request, pk):
             
             foto = request.FILES.get('foto_conclusao')
             if foto:
-                if foto.size > 5242880:
-                    messages.error(request, 'A foto excede o limite de 5MB.')
+                try:
+                    validar_upload_imagem(foto, max_mb=5)
+                except ValidationError as e:
+                    messages.error(request, " ".join(e.messages))
                     return redirect('zelador_os')
                 os.foto_conclusao = foto
         os.save()
@@ -209,8 +215,10 @@ def livro_ocorrencias_zelador(request):
                 gravidade=gravidade, zelador=request.user
             )
             if foto:
-                if foto.size > 5242880:
-                    messages.error(request, 'A foto excede o limite de 5MB.')
+                try:
+                    validar_upload_imagem(foto, max_mb=5)
+                except ValidationError as e:
+                    messages.error(request, " ".join(e.messages))
                     return redirect('zelador_ocorrencias')
                 ocorrencia.foto = foto
             ocorrencia.save()

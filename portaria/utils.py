@@ -8,6 +8,8 @@ from django.conf import settings
 
 from django.core.exceptions import ObjectDoesNotExist
 
+from django.core.signing import BadSignature, Signer, b64_decode, b64_encode
+
 from .models import Condominio, PushSubscription
 
 def _is_subscription_gone(ex):
@@ -267,3 +269,73 @@ def resolver_condominio_ativo(request):
             return perfil_cond
 
     return None
+
+
+CONVITE_RESERVA_SALT = 'portaria.convite_reserva.v1'
+
+
+def gerar_token_convite_reserva(reserva_id):
+    """
+    Gera token assinado (anti-enumeração) para acesso público ao convite de reserva
+    usando django.core.signing.Signer com salt específico e caracteres URL-safe.
+    """
+    payload = b64_encode(f"res:{int(reserva_id)}".encode('utf-8')).decode('ascii')
+    signer = Signer(salt=CONVITE_RESERVA_SALT, sep='.')
+    return signer.sign(payload)
+
+
+def validar_token_convite_reserva(token):
+    """
+    Valida token assinado de convite de reserva e retorna o ID inteiro da reserva.
+    Levanta BadSignature para tokens adulterados, inválidos ou IDs sequenciais.
+    """
+    if not token or not isinstance(token, str):
+        raise BadSignature("Token ausente.")
+
+    signer = Signer(salt=CONVITE_RESERVA_SALT, sep='.')
+    payload_b64 = signer.unsign(token)
+    try:
+        raw = b64_decode(payload_b64.encode('ascii')).decode('utf-8')
+    except Exception as exc:
+        raise BadSignature("Payload de token inválido.") from exc
+
+    if not raw.startswith('res:'):
+        raise BadSignature("Prefixo de token inválido.")
+
+    reserva_id_str = raw[4:]
+    if not reserva_id_str.isdigit():
+        raise BadSignature("Identificador de reserva inválido.")
+
+    return int(reserva_id_str)
+
+
+def morador_elegivel_pauta(morador, pauta):
+    """
+    Valida no backend se o morador está aprovado, pertence ao condomínio da pauta
+    e atende rigorosamente à regra de abrangência (GERAL, BLOCO ou MANUAL).
+    """
+    if not morador or not pauta:
+        return False
+
+    if not getattr(morador, 'condominio_id', None) or morador.condominio_id != pauta.condominio_id:
+        return False
+
+    if getattr(morador, 'status_aprovacao', None) != 'APROVADO':
+        return False
+
+    abrangencia = getattr(pauta, 'abrangencia', None)
+    if abrangencia == 'GERAL':
+        return True
+
+    if abrangencia == 'BLOCO':
+        bloco_alvo = (pauta.bloco_alvo or '').strip()
+        bloco_morador = (morador.bloco or '').strip()
+        return bool(bloco_alvo) and bloco_morador == bloco_alvo
+
+    if abrangencia == 'MANUAL':
+        return pauta.votos_autorizados.filter(
+            id=morador.id,
+            condominio_id=morador.condominio_id,
+        ).exists()
+
+    return False

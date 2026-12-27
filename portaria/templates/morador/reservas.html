@@ -215,7 +215,7 @@
 {% if r.status == 'APROVADA' %}
                 <!-- Botão de Convite WhatsApp -->
                 <div class="mt-4 mb-2">
-                    <a href="https://api.whatsapp.com/send?text=Voc%C3%AA%20est%C3%A1%20convidado%20para%20meu%20evento!%20%F0%9F%97%93%EF%B8%8F%20Data:%20{{ r.data|date:'d/m/Y' }}%20%F0%9F%93%8D%20Local:%20{{ r.area.nome }}%20%F0%9F%8F%A2%20Condom%C3%ADnio:%20{{ r.area.condominio.nome }}.%0A%0A%F0%9F%97%BA%EF%B8%8F%20Veja%20o%20local%20e%20escolha%20como%20chegar:%0A{{ request.scheme }}://{{ request.get_host }}{% url 'convite_rota' r.id %}" 
+                    <a href="https://api.whatsapp.com/send?text=Voc%C3%AA%20est%C3%A1%20convidado%20para%20meu%20evento!%20%F0%9F%97%93%EF%B8%8F%20Data:%20{{ r.data|date:'d/m/Y' }}%20%F0%9F%93%8D%20Local:%20{{ r.area.nome }}%20%F0%9F%8F%A2%20Condom%C3%ADnio:%20{{ r.area.condominio.nome }}.%0A%0A%F0%9F%97%BA%EF%B8%8F%20Veja%20o%20local%20e%20escolha%20como%20chegar:%0A{{ request.scheme }}://{{ request.get_host }}{% url 'convite_rota' r.convite_token %}" 
                        target="_blank" 
                        rel="noopener noreferrer"
                        style="display: inline-flex; align-items: center; background-color: #25D366; color: white; padding: 10px 20px; border-radius: 5px; text-decoration: none; font-weight: bold; font-family: sans-serif; box-shadow: 0 2px 4px rgba(0,0,0,0.1); width: 100%; justify-content: center;">

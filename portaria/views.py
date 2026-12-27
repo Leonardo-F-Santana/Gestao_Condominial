@@ -1756,14 +1756,299 @@ def remover_subscricao(request):
 # ----------------------------------------------------
 # NOVO MÓDULO: VOTAÇÃO ONLINE / ASSEMBLEIA DIGITAL
 # ----------------------------------------------------
-from django.db import IntegrityError
-from django.http import JsonResponse
-from .models import Pauta, Opcao, Voto
-from portaria.views_sindico import get_condominio_ativo
+import mimetypes
+import os
+from django.conf import settings
+from django.core.exceptions import ObjectDoesNotExist, SuspiciousFileOperation
+from django.core.signing import BadSignature
+from django.db import IntegrityError, transaction
+from django.http import FileResponse, Http404, HttpResponseForbidden, JsonResponse
+from django.urls import reverse
+from django.utils._os import safe_join
+from django.utils.dateparse import parse_datetime
+from .models import (
+    AreaComum,
+    Aviso,
+    Cobranca,
+    DocumentoCondominio,
+    FeedbackMorador,
+    Ocorrencia,
+    Opcao,
+    OrdemServico,
+    Pauta,
+    Voto,
+)
+from .models_zelador import LivroOcorrenciaZelador, OrdemServicoZelador
+from .utils import (
+    gerar_token_convite_reserva,
+    morador_elegivel_pauta,
+    validar_token_convite_reserva,
+)
+from portaria.views_sindico import get_condominio_ativo, is_sindico
+
+
+def _is_zelador_user(user):
+    if getattr(user, 'tipo_usuario', '') == 'zelador':
+        return True
+    try:
+        return bool(getattr(user, 'zelador_perfil', None))
+    except (ObjectDoesNotExist, AttributeError):
+        return False
+
+
+def _condominios_permitidos_midia(request):
+    user = request.user
+    cond_ids = set()
+    cond_ativo = resolver_condominio_ativo(request)
+    if cond_ativo:
+        cond_ids.add(cond_ativo.id)
+
+    if is_sindico(user):
+        cond_ids.update(user.condominios.values_list('id', flat=True))
+        try:
+            sindico_perfil = getattr(user, 'sindico', None)
+        except (ObjectDoesNotExist, AttributeError):
+            sindico_perfil = None
+        if sindico_perfil and sindico_perfil.condominio_id:
+            cond_ids.add(sindico_perfil.condominio_id)
+
+    return cond_ids
+
+
+def _usuario_autorizado_para_midia(request, rel_path):
+    """
+    Valida no banco o vínculo multi-tenant e de perfil (menor privilégio) do arquivo
+    em `rel_path`. Retorna tupla (encontrado_no_banco, autorizado).
+    """
+    user = request.user
+    if user.is_superuser:
+        return True, True
+
+    cond_ids = _condominios_permitidos_midia(request)
+    if not cond_ids:
+        return True, False
+
+    eh_sindico = is_sindico(user)
+    eh_porteiro = is_porteiro(user)
+    eh_zelador = _is_zelador_user(user)
+
+    def _eh_dono_morador(morador_obj):
+        return bool(morador_obj and morador_obj.usuario_id == user.id)
+
+    encontrado = False
+    prefixo = rel_path.split('/', 1)[0] if '/' in rel_path else ''
+    prefixos_conhecidos = {
+        'condominios', 'avisos', 'areas_comuns', 'documentos',
+        'cobrancas', 'ocorrencias', 'feedbacks', 'solicitacoes',
+        'os_zelador_conclusao', 'os_zelador', 'ocorrencias_zelador',
+    }
+    buscar_todos = prefixo not in prefixos_conhecidos
+
+    # 1. Logo institucional do condomínio
+    if buscar_todos or prefixo == 'condominios':
+        conds = list(Condominio.objects.filter(logo=rel_path).values_list('id', flat=True))
+        if conds:
+            encontrado = True
+            if any(cid in cond_ids for cid in conds):
+                return True, True
+
+    # 2. Avisos (imagem e anexo)
+    if buscar_todos or prefixo == 'avisos':
+        avisos_cids = list(
+            Aviso.objects.filter(Q(imagem=rel_path) | Q(arquivo=rel_path)).values_list('condominio_id', flat=True)
+        )
+        if avisos_cids:
+            encontrado = True
+            if any(cid in cond_ids for cid in avisos_cids):
+                return True, True
+
+    # 3. Áreas comuns
+    if buscar_todos or prefixo == 'areas_comuns':
+        areas_cids = list(AreaComum.objects.filter(imagem=rel_path).values_list('condominio_id', flat=True))
+        if areas_cids:
+            encontrado = True
+            if any(cid in cond_ids for cid in areas_cids):
+                return True, True
+
+    # 4. Central de Documentos
+    if buscar_todos or prefixo == 'documentos':
+        docs_cids = list(DocumentoCondominio.objects.filter(arquivo=rel_path).values_list('condominio_id', flat=True))
+        if docs_cids:
+            encontrado = True
+            if any(cid in cond_ids for cid in docs_cids):
+                return True, True
+
+    # 5. Cobranças (boletos e comprovantes - dado financeiro/LGPD: morador titular ou síndico do condomínio)
+    if buscar_todos or prefixo == 'cobrancas':
+        cobrancas = list(
+            Cobranca.objects.select_related('morador').filter(
+                Q(arquivo_boleto=rel_path) | Q(comprovante=rel_path)
+            )
+        )
+        if cobrancas:
+            encontrado = True
+            for cob in cobrancas:
+                if cob.condominio_id in cond_ids and (eh_sindico or _eh_dono_morador(cob.morador)):
+                    return True, True
+
+    # 6. Ocorrências de moradores (dado sensível/LGPD: autor ou síndico do condomínio)
+    if buscar_todos or prefixo == 'ocorrencias':
+        ocorrencias = list(Ocorrencia.objects.select_related('autor').filter(foto=rel_path))
+        if ocorrencias:
+            encontrado = True
+            for oc in ocorrencias:
+                if oc.condominio_id in cond_ids and (eh_sindico or _eh_dono_morador(oc.autor)):
+                    return True, True
+
+    # 7. Feedbacks de moradores (autor ou síndico do condomínio)
+    if buscar_todos or prefixo == 'feedbacks':
+        feedbacks = list(FeedbackMorador.objects.select_related('morador').filter(foto=rel_path))
+        if feedbacks:
+            encontrado = True
+            for fb in feedbacks:
+                if fb.condominio_id in cond_ids and (eh_sindico or _eh_dono_morador(fb.morador)):
+                    return True, True
+
+    # 8. Solicitações e foto de conclusão de O.S. (compartilháveis entre OS concluída e Solicitação de origem)
+    if buscar_todos or prefixo in ('solicitacoes', 'os_zelador_conclusao'):
+        solicitacoes = list(Solicitacao.objects.select_related('morador').filter(arquivo=rel_path))
+        if solicitacoes:
+            encontrado = True
+            for sol in solicitacoes:
+                if sol.condominio_id in cond_ids and (
+                    eh_sindico
+                    or eh_porteiro
+                    or eh_zelador
+                    or _eh_dono_morador(sol.morador)
+                    or sol.criado_por_id == user.id
+                ):
+                    return True, True
+
+        ordens = list(
+            OrdemServico.objects.select_related('solicitacao_origem__morador').filter(foto_conclusao=rel_path)
+        )
+        if ordens:
+            encontrado = True
+            for os_obj in ordens:
+                sol_orig = os_obj.solicitacao_origem
+                eh_solicitante = bool(
+                    sol_orig and (_eh_dono_morador(sol_orig.morador) or sol_orig.criado_por_id == user.id)
+                )
+                if os_obj.condominio_id in cond_ids and (eh_sindico or eh_zelador or eh_solicitante):
+                    return True, True
+
+    # 9. Ordens de Serviço da Zeladoria
+    if buscar_todos or prefixo == 'os_zelador':
+        os_zel = list(OrdemServicoZelador.objects.filter(foto=rel_path))
+        if os_zel:
+            encontrado = True
+            for obj in os_zel:
+                if obj.condominio_id in cond_ids and (eh_sindico or eh_zelador):
+                    return True, True
+
+    # 10. Livro de Ocorrências da Zeladoria
+    if buscar_todos or prefixo == 'ocorrencias_zelador':
+        livro_zel = list(LivroOcorrenciaZelador.objects.filter(foto=rel_path))
+        if livro_zel:
+            encontrado = True
+            for obj in livro_zel:
+                if obj.condominio_id in cond_ids and (eh_sindico or eh_zelador):
+                    return True, True
+
+    return encontrado, False
+
+
+def servir_midia_protegida(request, path):
+    """
+    Entrega arquivos de MEDIA_ROOT apenas para usuários autenticados e autorizados
+    no condomínio dono do arquivo, com proteção contra path traversal e nosniff.
+    """
+    if not request.user.is_authenticated:
+        return HttpResponseForbidden("Autenticação obrigatória para acessar arquivos de mídia.")
+
+    media_root = os.path.abspath(str(settings.MEDIA_ROOT))
+    try:
+        full_path = safe_join(media_root, path)
+    except (SuspiciousFileOperation, ValueError):
+        raise Http404("Arquivo não encontrado.")
+
+    if not os.path.isfile(full_path):
+        raise Http404("Arquivo não encontrado.")
+
+    rel_path = os.path.relpath(full_path, media_root).replace('\\', '/')
+    if rel_path.startswith('..') or rel_path == '.':
+        raise Http404("Arquivo não encontrado.")
+
+    encontrado, autorizado = _usuario_autorizado_para_midia(request, rel_path)
+    if not autorizado:
+        if encontrado:
+            return HttpResponseForbidden("Você não tem permissão para acessar este arquivo.")
+        raise Http404("Arquivo não encontrado.")
+
+    ext = os.path.splitext(full_path)[1].lower()
+    mime_seguros = {
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.png': 'image/png',
+        '.webp': 'image/webp',
+        '.pdf': 'application/pdf',
+    }
+    if ext in mime_seguros:
+        content_type = mime_seguros[ext]
+        as_attachment = False
+    else:
+        content_type = 'application/octet-stream'
+        as_attachment = True
+
+    response = FileResponse(
+        open(full_path, 'rb'),
+        content_type=content_type,
+        as_attachment=as_attachment,
+        filename=os.path.basename(full_path),
+    )
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, max-age=300'
+    return response
+
+
+def logo_publica_condominio(request, codigo_convite):
+    """
+    Rota institucional somente-leitura escopada por UUID (codigo_convite)
+    exclusivamente para a logo do condomínio no manifest PWA dinâmico e og:image de convites.
+    """
+    condominio = get_object_or_404(Condominio, codigo_convite=codigo_convite)
+    if not condominio.logo or not condominio.logo.name:
+        raise Http404("Logo não encontrada.")
+
+    media_root = os.path.abspath(str(settings.MEDIA_ROOT))
+    try:
+        full_path = safe_join(media_root, condominio.logo.name)
+    except (SuspiciousFileOperation, ValueError):
+        raise Http404("Logo não encontrada.")
+
+    if not os.path.isfile(full_path):
+        raise Http404("Logo não encontrada.")
+
+    ext = os.path.splitext(full_path)[1].lower()
+    mime_imagem = {
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.png': 'image/png',
+        '.webp': 'image/webp',
+        '.gif': 'image/gif',
+    }
+    if ext not in mime_imagem:
+        raise Http404("Logo inválida.")
+
+    response = FileResponse(open(full_path, 'rb'), content_type=mime_imagem[ext])
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'public, max-age=3600'
+    return response
+
 
 @login_required
 def sindico_criar_pauta(request):
-    if request.user.tipo_usuario != 'sindico':
+    if not (is_sindico(request.user) or request.user.is_superuser):
         messages.error(request, "Sem permissão.")
         return redirect('home')
         
@@ -1773,51 +2058,125 @@ def sindico_criar_pauta(request):
         return redirect('sindico_home')
 
     if request.method == 'POST':
-        titulo = request.POST.get('titulo')
-        descricao = request.POST.get('descricao')
-        data_inicio = request.POST.get('data_inicio')
-        data_fim = request.POST.get('data_fim')
+        titulo = (request.POST.get('titulo') or '').strip()
+        descricao = (request.POST.get('descricao') or '').strip()
+        data_inicio_raw = (request.POST.get('data_inicio') or '').strip()
+        data_fim_raw = (request.POST.get('data_fim') or '').strip()
+        abrangencia = (
+            (request.POST.get('abrangencia') or '').strip()
+            if 'abrangencia' in request.POST
+            else 'GERAL'
+        )
         
         opcoes = request.POST.getlist('opcoes[]')
         opcoes = [opt.strip() for opt in opcoes if opt.strip()]
 
-        if not (titulo and descricao and data_inicio and data_fim and len(opcoes) >= 2):
+        if not (titulo and descricao and data_inicio_raw and data_fim_raw and len(opcoes) >= 2):
             messages.error(request, "Preencha todos os campos e adicione pelo menos 2 opções.")
+        elif abrangencia not in {'GERAL', 'BLOCO', 'MANUAL'}:
+            messages.error(request, "Abrangência da votação inválida.")
         else:
-            voto_secreto = request.POST.get('voto_secreto') == 'on'
-            try:
-                from django.db import transaction
-                with transaction.atomic():
-                    pauta = Pauta.objects.create(
-                        condominio=cond,
-                        titulo=titulo,
-                        descricao=descricao,
-                        data_inicio=data_inicio,
-                        data_fim=data_fim,
-                        voto_secreto=voto_secreto
-                    )
-                    for texto_opcao in opcoes:
-                        Opcao.objects.create(pauta=pauta, texto=texto_opcao)
+            dt_inicio = parse_datetime(data_inicio_raw)
+            dt_fim = parse_datetime(data_fim_raw)
+            if not dt_inicio or not dt_fim:
+                messages.error(request, "Datas de início e fim inválidas.")
+            else:
+                if timezone.is_naive(dt_inicio):
+                    dt_inicio = timezone.make_aware(dt_inicio, timezone.get_current_timezone())
+                if timezone.is_naive(dt_fim):
+                    dt_fim = timezone.make_aware(dt_fim, timezone.get_current_timezone())
 
-                # Dispara notificações push aos moradores do condomínio
-                try:
-                    from django.urls import reverse
-                    url_pautas = reverse('morador_pautas_lista')
-                    moradores_notificar = Morador.objects.filter(condominio=cond, usuario__isnull=False)
-                    for m in moradores_notificar:
-                        disparar_push_individual(
-                            usuario=m.usuario,
-                            titulo="Nova Assembleia Digital",
-                            mensagem=f"Votação aberta: {pauta.titulo}",
-                            link=url_pautas
-                        )
-                except Exception as ex:
-                    print("Erro ao disparar push:", ex)
+                if dt_fim <= dt_inicio:
+                    messages.error(request, "A data/hora de fim deve ser posterior à data/hora de início.")
+                else:
+                    bloco_alvo = None
+                    moradores_autorizados = []
+                    erro_segmentacao = None
 
-                messages.success(request, "Pauta criada com sucesso!")
-                return redirect('sindico_criar_pauta')
-            except Exception as e:
-                messages.error(request, f"Erro ao criar pauta: {str(e)}")
+                    if abrangencia == 'BLOCO':
+                        bloco_alvo = (request.POST.get('bloco_alvo') or '').strip()
+                        if not bloco_alvo:
+                            erro_segmentacao = "Selecione um bloco alvo para a votação por bloco."
+                        else:
+                            bloco_existe = Morador.objects.filter(
+                                condominio=cond, bloco=bloco_alvo
+                            ).exclude(bloco='').exists()
+                            if not bloco_existe:
+                                erro_segmentacao = "O bloco selecionado não pertence ao condomínio ativo."
+                    elif abrangencia == 'MANUAL':
+                        raw_ids = [item.strip() for item in request.POST.getlist('votos_autorizados') if item.strip()]
+                        if not raw_ids:
+                            erro_segmentacao = "Selecione pelo menos um morador autorizado para a votação manual."
+                        else:
+                            ids_unicos = set()
+                            for item in raw_ids:
+                                if not item.isdigit():
+                                    erro_segmentacao = "Lista de moradores autorizados contém identificadores inválidos."
+                                    break
+                                ids_unicos.add(int(item))
+                            if not erro_segmentacao:
+                                moradores_autorizados = list(
+                                    Morador.objects.filter(
+                                        id__in=ids_unicos,
+                                        condominio=cond,
+                                        status_aprovacao='APROVADO',
+                                    )
+                                )
+                                if len(moradores_autorizados) != len(ids_unicos):
+                                    erro_segmentacao = (
+                                        "Um ou mais moradores selecionados não pertencem a este condomínio "
+                                        "ou não estão com o cadastro aprovado."
+                                    )
+
+                    if erro_segmentacao:
+                        messages.error(request, erro_segmentacao)
+                    else:
+                        voto_secreto = request.POST.get('voto_secreto') == 'on'
+                        try:
+                            with transaction.atomic():
+                                pauta = Pauta.objects.create(
+                                    condominio=cond,
+                                    titulo=titulo,
+                                    descricao=descricao,
+                                    data_inicio=dt_inicio,
+                                    data_fim=dt_fim,
+                                    voto_secreto=voto_secreto,
+                                    abrangencia=abrangencia,
+                                    bloco_alvo=bloco_alvo,
+                                )
+                                for texto_opcao in opcoes:
+                                    Opcao.objects.create(pauta=pauta, texto=texto_opcao)
+                                if abrangencia == 'MANUAL':
+                                    pauta.votos_autorizados.set(moradores_autorizados)
+
+                            # Dispara notificações push apenas aos moradores elegíveis e aprovados do condomínio
+                            try:
+                                url_pautas = reverse('morador_pautas_lista')
+                                moradores_notificar = Morador.objects.filter(
+                                    condominio=cond,
+                                    status_aprovacao='APROVADO',
+                                    usuario__isnull=False,
+                                )
+                                if abrangencia == 'BLOCO':
+                                    moradores_notificar = moradores_notificar.filter(bloco=bloco_alvo)
+                                elif abrangencia == 'MANUAL':
+                                    moradores_notificar = moradores_notificar.filter(
+                                        id__in=[m.id for m in moradores_autorizados]
+                                    )
+                                for m in moradores_notificar:
+                                    disparar_push_individual(
+                                        usuario=m.usuario,
+                                        titulo="Nova Assembleia Digital",
+                                        mensagem=f"Votação aberta: {pauta.titulo}",
+                                        link=url_pautas
+                                    )
+                            except Exception as ex:
+                                print("Erro ao disparar push:", ex)
+
+                            messages.success(request, "Pauta criada com sucesso!")
+                            return redirect('sindico_criar_pauta')
+                        except Exception as e:
+                            messages.error(request, f"Erro ao criar pauta: {str(e)}")
 
     agora = timezone.now()
     pautas_todas = Pauta.objects.filter(condominio=cond).order_by('-data_inicio')
@@ -1835,16 +2194,14 @@ def sindico_criar_pauta(request):
 
 @login_required
 def api_moradores_por_bloco(request):
-    if request.user.tipo_usuario != 'sindico':
+    if not (is_sindico(request.user) or request.user.is_superuser):
         return JsonResponse({'error': 'Acesso negado'}, status=403)
     
-    try:
-        from .views_sindico import get_condominio_ativo
-        cond = get_condominio_ativo(request)
-    except ImportError:
-        cond = request.user.sindico.condominio
+    cond = get_condominio_ativo(request)
+    if not cond:
+        return JsonResponse({'error': 'Condomínio não encontrado'}, status=400)
 
-    bloco = request.GET.get('bloco')
+    bloco = (request.GET.get('bloco') or '').strip()
     if not bloco:
         return JsonResponse({'moradores': []})
         
@@ -1854,10 +2211,14 @@ def api_moradores_por_bloco(request):
 
 @login_required
 def sindico_resultados_pauta(request, pauta_id):
-    if request.user.tipo_usuario != 'sindico':
+    if not (is_sindico(request.user) or request.user.is_superuser):
         return JsonResponse({'error': 'Sem permissão'}, status=403)
+
+    cond = get_condominio_ativo(request)
+    if not cond:
+        return JsonResponse({'error': 'Condomínio não encontrado'}, status=400)
         
-    pauta = get_object_or_404(Pauta, id=pauta_id, condominio=get_condominio_ativo(request))
+    pauta = get_object_or_404(Pauta, id=pauta_id, condominio=cond)
     
     resultados = []
     opcoes = pauta.opcoes.all()
@@ -1890,24 +2251,28 @@ def sindico_resultados_pauta(request, pauta_id):
 def morador_pautas_lista(request):
     try:
         morador = request.user.morador
-    except AttributeError:
+    except (Morador.DoesNotExist, AttributeError):
         messages.error(request, "Acesso restrito a moradores.")
         return redirect('home')
         
     condominio = morador.condominio
     
-    from django.db.models import Q
-    if morador.status_aprovacao != 'APROVADO':
+    if not condominio or morador.status_aprovacao != 'APROVADO':
+        if morador.status_aprovacao != 'APROVADO':
+            messages.warning(request, "Seu cadastro está pendente de aprovação para participar das votações.")
         pautas = Pauta.objects.none()
     else:
+        bloco_morador = (morador.bloco or '').strip()
+        filtro_abrangencia = (
+            Q(abrangencia='GERAL') |
+            Q(abrangencia='MANUAL', votos_autorizados=morador)
+        )
+        if bloco_morador:
+            filtro_abrangencia |= Q(abrangencia='BLOCO', bloco_alvo=bloco_morador)
+
         pautas = Pauta.objects.filter(
-            Q(condominio=condominio) &
-            (
-                Q(abrangencia='GERAL') |
-                Q(abrangencia='BLOCO', bloco_alvo=morador.bloco) |
-                Q(abrangencia='MANUAL', votos_autorizados=morador)
-            )
-        ).distinct().order_by('-data_inicio')
+            condominio=condominio
+        ).filter(filtro_abrangencia).distinct().order_by('-data_inicio')
     
     now = timezone.now()
     pautas_ativas = []
@@ -1954,12 +2319,24 @@ def morador_votar_pauta(request, pauta_id):
         
     try:
         morador = request.user.morador
-    except AttributeError:
+    except (Morador.DoesNotExist, AttributeError):
         return JsonResponse({'error': 'Apenas moradores podem votar.'}, status=403)
+
+    if not morador.condominio_id or morador.status_aprovacao != 'APROVADO':
+        return JsonResponse(
+            {'error': 'Seu cadastro precisa estar aprovado para participar desta votação.'},
+            status=403
+        )
         
     pauta = get_object_or_404(Pauta, id=pauta_id, condominio=morador.condominio)
+
+    if not morador_elegivel_pauta(morador, pauta):
+        return JsonResponse(
+            {'error': 'Você não está habilitado para votar nesta pauta.'},
+            status=403
+        )
+
     opcao_id = request.POST.get('opcao_id')
-    
     if not opcao_id:
         return JsonResponse({'error': 'Nenhuma opção selecionada.'}, status=400)
         
@@ -1970,38 +2347,67 @@ def morador_votar_pauta(request, pauta_id):
     if now < pauta.data_inicio or now > pauta.data_fim:
         return JsonResponse({'error': 'Votação fora do período permitido.'}, status=400)
         
-    # Voto Único e Isolamento da Unidade Física
-    ja_votou = Voto.objects.filter(pauta=pauta, bloco=morador.bloco, apartamento=morador.apartamento).exists()
-    if ja_votou:
-        return JsonResponse({'error': 'A sua unidade já registrou um voto nesta pauta.'}, status=403)
-        
     try:
-        Voto.objects.create(
-            pauta=pauta,
-            morador=morador,
-            opcao_escolhida=opcao,
-            bloco=morador.bloco,
-            apartamento=morador.apartamento
-        )
+        with transaction.atomic():
+            # Trava a linha da pauta para evitar condição de corrida na checagem da unidade
+            pauta_locked = Pauta.objects.select_for_update().get(id=pauta.id, condominio=morador.condominio)
+            now_locked = timezone.now()
+            if now_locked < pauta_locked.data_inicio or now_locked > pauta_locked.data_fim:
+                return JsonResponse({'error': 'Votação fora do período permitido.'}, status=400)
+
+            ja_votou = Voto.objects.filter(
+                pauta=pauta_locked,
+                bloco=morador.bloco,
+                apartamento=morador.apartamento
+            ).exists()
+            if ja_votou:
+                return JsonResponse({'error': 'A sua unidade já registrou um voto nesta pauta.'}, status=403)
+
+            Voto.objects.create(
+                pauta=pauta_locked,
+                morador=morador,
+                opcao_escolhida=opcao,
+                bloco=morador.bloco,
+                apartamento=morador.apartamento
+            )
         return JsonResponse({'success': True, 'message': 'Voto registrado com sucesso!'})
     except IntegrityError:
-        return JsonResponse({'error': 'Ocorreu um erro ao processar o seu voto. (Restrição de unidade)'}, status=403)
+        return JsonResponse({'error': 'A sua unidade já registrou um voto nesta pauta.'}, status=403)
 
 # ----------------------------------------------------
-# PÁGINA PÚBLICA DE CONVITE (ROTA WPP)
+# PÁGINA PÚBLICA DE CONVITE (ROTA WPP - TOKEN ASSINADO)
 # ----------------------------------------------------
-def convite_rota(request, reserva_id):
-    reserva = get_object_or_404(Reserva, id=reserva_id)
-    return render(request, 'convite_rota.html', {'reserva': reserva})
+def convite_rota(request, token):
+    try:
+        reserva_id = validar_token_convite_reserva(token)
+    except BadSignature:
+        return HttpResponseForbidden("Link de convite inválido ou adulterado.")
+
+    reserva = get_object_or_404(
+        Reserva.objects.select_related('area__condominio', 'morador'),
+        id=reserva_id,
+        status='APROVADA',
+    )
+    logo_publica_url = None
+    if reserva.area.condominio.logo:
+        logo_publica_url = request.build_absolute_uri(
+            reverse('logo_publica_condominio', kwargs={'codigo_convite': reserva.area.condominio.codigo_convite})
+        )
+    return render(request, 'convite_rota.html', {
+        'reserva': reserva,
+        'logo_publica_url': logo_publica_url,
+    })
 
 # ----------------------------------------------------
 # MANIFEST.JSON DINÂMICO (PWA)
 # ----------------------------------------------------
-from django.http import JsonResponse
-
 def manifest_dinamico(request, codigo_convite):
     condominio = get_object_or_404(Condominio, codigo_convite=codigo_convite)
-    icone_url = condominio.logo.url if condominio.logo else "/static/img/icon-512.png"
+    icone_url = (
+        reverse('logo_publica_condominio', kwargs={'codigo_convite': condominio.codigo_convite})
+        if condominio.logo
+        else "/static/img/icon-512.png"
+    )
     
     manifest_data = {
         "name": condominio.nome,

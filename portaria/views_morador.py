@@ -19,7 +19,11 @@ from .models import (
 
 )
 
-from .utils import resolver_condominio_ativo
+from django.core.exceptions import ValidationError
+
+from .utils import resolver_condominio_ativo, gerar_token_convite_reserva
+
+from .validators import validar_upload_documento, validar_upload_imagem
 
 from django.db.models import Q
 
@@ -312,17 +316,13 @@ def minhas_cobrancas(request):
 
             if comprovante:
 
-                content_type = getattr(comprovante, 'content_type', '')
+                try:
 
-                if content_type.startswith('video/') or str(comprovante.name).lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm')):
+                    validar_upload_documento(comprovante, max_mb=5)
 
-                    messages.error(request, "O envio de vídeos não é permitido para o comprovante.")
+                except ValidationError as e:
 
-                    return redirect('morador_cobrancas')
-
-                if comprovante.size > 5 * 1024 * 1024:
-
-                    messages.error(request, 'O comprovante deve ter no máximo 5MB.')
+                    messages.error(request, " ".join(e.messages))
 
                     return redirect('morador_cobrancas')
 
@@ -510,17 +510,13 @@ def nova_solicitacao(request):
 
         if arquivo:
 
-            content_type = getattr(arquivo, 'content_type', '')
+            try:
 
-            if content_type.startswith('video/') or str(arquivo.name).lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm')):
+                validar_upload_documento(arquivo, max_mb=5)
 
-                messages.error(request, "O envio de vídeos não é permitido.")
+            except ValidationError as e:
 
-                return redirect('morador_nova_solicitacao')
-
-            if arquivo.size > 5 * 1024 * 1024:
-
-                messages.error(request, 'O arquivo deve ter no máximo 5MB.')
+                messages.error(request, " ".join(e.messages))
 
                 return redirect('morador_nova_solicitacao')
 
@@ -830,6 +826,10 @@ def minhas_reservas(request):
 
     reservas = paginator.get_page(page_number)
 
+    for r in reservas:
+
+        r.convite_token = gerar_token_convite_reserva(r.id)
+
     context = {
 
         'morador': morador,
@@ -1078,17 +1078,13 @@ def ocorrencias(request):
 
         if foto:
 
-            content_type = getattr(foto, 'content_type', '')
+            try:
 
-            if content_type.startswith('video/') or str(foto.name).lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm')):
+                validar_upload_documento(foto, max_mb=5)
 
-                messages.error(request, "O envio de vídeos não é permitido.")
+            except ValidationError as e:
 
-                return redirect('morador_ocorrencias')
-
-            if foto.size > 5 * 1024 * 1024:
-
-                messages.error(request, 'A foto deve ter no máximo 5MB.')
+                messages.error(request, " ".join(e.messages))
 
                 return redirect('morador_ocorrencias')
 
@@ -1348,17 +1344,13 @@ def feedback_morador(request):
 
         if foto:
 
-            content_type = getattr(foto, 'content_type', '')
+            try:
 
-            if content_type.startswith('video/') or str(foto.name).lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm')):
+                validar_upload_imagem(foto, max_mb=5)
 
-                messages.error(request, "O envio de vídeos não é permitido.")
+            except ValidationError as e:
 
-                return redirect('morador_feedback')
-
-            if foto.size > 5 * 1024 * 1024:
-
-                messages.error(request, 'O arquivo deve ter no máximo 5MB.')
+                messages.error(request, " ".join(e.messages))
 
                 return redirect('morador_feedback')
 

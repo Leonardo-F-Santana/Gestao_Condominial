@@ -9,8 +9,8 @@
     <meta property="og:title" content="Você foi convidado! 🥳" />
     <meta property="og:description" content="Local: {{ reserva.area.nome }} em {{ reserva.area.condominio.nome }}. Clique para ver a rota!" />
     <!-- Se o condomínio tiver logo, mostramos a logo, se não uma imagem padrão -->
-    {% if reserva.area.condominio.logo %}
-    <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{{ reserva.area.condominio.logo.url }}" />
+    {% if logo_publica_url %}
+    <meta property="og:image" content="{{ logo_publica_url }}" />
     {% else %}
     <meta property="og:image" content="https://upload.wikimedia.org/wikipedia/commons/thumb/b/b1/Map_marker_icon_%E2%80%93_Nicolas_Mollet_%E2%80%93_Map_Pin_%E2%80%93_Travel_%E2%80%93_Default.png/474px-Map_marker_icon_%E2%80%93_Nicolas_Mollet_%E2%80%93_Map_Pin_%E2%80%93_Travel_%E2%80%93_Default.png" />
     {% endif %}

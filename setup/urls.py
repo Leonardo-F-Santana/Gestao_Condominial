@@ -383,9 +383,13 @@ from django.urls import re_path
 
 from django.views.static import serve as static_serve
 
+from portaria import views as portaria_views
+
 urlpatterns += [
 
-    re_path(r'^media/(?P<path>.*)$', static_serve, {'document_root': settings.MEDIA_ROOT}),
+    re_path(r'^media/(?P<path>.*)$', portaria_views.servir_midia_protegida, name='servir_midia_protegida'),
+
+    path('condominio/<uuid:codigo_convite>/logo/', portaria_views.logo_publica_condominio, name='logo_publica_condominio'),
 
     re_path(r'^img/(?P<path>.*)$', static_serve, {'document_root': settings.BASE_DIR / 'img'}),
 
@@ -394,8 +398,6 @@ urlpatterns += [
 # ----------------------------------------------------
 # NOVO MÓDULO: VOTAÇÃO ONLINE / ASSEMBLEIA DIGITAL
 # ----------------------------------------------------
-from portaria import views as portaria_views
-
 urlpatterns += [
     path('sindico/pautas/nova/', portaria_views.sindico_criar_pauta, name='sindico_criar_pauta'),
     path('sindico/api/moradores-bloco/', portaria_views.api_moradores_por_bloco, name='api_moradores_por_bloco'),
@@ -403,6 +405,6 @@ urlpatterns += [
     path('morador/pautas/', portaria_views.morador_pautas_lista, name='morador_pautas_lista'),
     path('morador/pautas/<int:pauta_id>/votar/', portaria_views.morador_votar_pauta, name='morador_votar_pauta'),
 
-    # Link Público de Convite/Rota
-    path('convite/<int:reserva_id>/', portaria_views.convite_rota, name='convite_rota'),
+    # Link Público de Convite/Rota (Token Assinado Anti-Enumeração)
+    path('convite/<str:token>/', portaria_views.convite_rota, name='convite_rota'),
 ]

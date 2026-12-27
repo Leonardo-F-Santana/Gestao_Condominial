@@ -24,7 +24,24 @@ from .models import (
 
 from .forms import CustomUserChangeForm, CustomUserCreationForm
 
+from django.db import models as dj_models
+
 from .utils import resolver_condominio_ativo
+
+from .validators import validar_upload_documento, validar_upload_imagem
+
+
+def _aplicar_validador_upload_field(db_field, formfield):
+    if formfield is None:
+        return formfield
+    if isinstance(db_field, dj_models.ImageField):
+        formfield.validators.append(validar_upload_imagem)
+    elif isinstance(db_field, dj_models.FileField):
+        if db_field.model.__name__ == 'DocumentoCondominio':
+            formfield.validators.append(lambda f: validar_upload_documento(f, max_mb=10))
+        else:
+            formfield.validators.append(validar_upload_documento)
+    return formfield
 
 User = get_user_model()
 
@@ -87,6 +104,12 @@ class TenantAdminMixin:
                 )
 
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+
+        return _aplicar_validador_upload_field(db_field, formfield)
 
     def has_module_permission(self, request):
 
@@ -339,6 +362,12 @@ class DocumentoInline(TabularInline):
 
     readonly_fields = ('data_upload',)
 
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+
+        return _aplicar_validador_upload_field(db_field, formfield)
+
 @admin.register(Condominio)
 
 class CondominioAdmin(ModelAdmin):
@@ -352,6 +381,12 @@ class CondominioAdmin(ModelAdmin):
     list_editable = ()
 
     inlines = [SindicoUserInline, ZeladorUserInline, PorteiroUserInline, MoradorUserInline, DocumentoInline]
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+
+        return _aplicar_validador_upload_field(db_field, formfield)
 
     def get_status_ativo(self, obj):
 

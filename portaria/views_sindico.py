@@ -24,7 +24,11 @@ from django.conf import settings
 
 from .models import Condominio, Sindico, Porteiro, Morador, Visitante, Encomenda, Solicitacao, Aviso, Notificacao, AreaComum, Reserva, Cobranca, Mensagem, Ocorrencia, PushSubscription, FeedbackMorador
 
+from django.core.exceptions import ValidationError
+
 from .utils import disparar_push_individual, resolver_condominio_ativo
+
+from .validators import validar_upload_documento, validar_upload_imagem, validar_upload_planilha
 
 User = get_user_model()
 
@@ -204,11 +208,13 @@ def moradores_sindico(request):
 
                 return redirect('sindico_moradores')
 
-            content_type = getattr(arquivo, 'content_type', '')
+            try:
 
-            if content_type.startswith('video/') or str(arquivo.name).lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm')):
+                validar_upload_planilha(arquivo, max_mb=5)
 
-                messages.error(request, "O envio de vídeos não é permitido. Envie apenas planilhas (.xlsx, .xls, .csv).")
+            except ValidationError as e:
+
+                messages.error(request, " ".join(e.messages))
 
                 return redirect('sindico_moradores')
 
@@ -860,17 +866,21 @@ def criar_aviso_sindico(request):
 
         arquivo = request.FILES.get('arquivo')
 
-        for f in [imagem, arquivo]:
+        try:
 
-            if f:
+            if imagem:
 
-                content_type = getattr(f, 'content_type', '')
+                validar_upload_imagem(imagem, max_mb=5)
 
-                if content_type.startswith('video/') or str(f.name).lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm')):
+            if arquivo:
 
-                    messages.error(request, "O envio de vídeos não é permitido. Envie apenas imagens ou documentos.")
+                validar_upload_documento(arquivo, max_mb=5)
 
-                    return redirect('sindico_avisos')
+        except ValidationError as e:
+
+            messages.error(request, " ".join(e.messages))
+
+            return redirect('sindico_avisos')
 
         if titulo and conteudo:
 
@@ -976,11 +986,13 @@ def editar_aviso_sindico(request, aviso_id):
 
         if imagem:
 
-            content_type = getattr(imagem, 'content_type', '')
+            try:
 
-            if content_type.startswith('video/') or str(imagem.name).lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm')):
+                validar_upload_imagem(imagem, max_mb=5)
 
-                messages.error(request, "O envio de vídeos não é permitido.")
+            except ValidationError as e:
+
+                messages.error(request, " ".join(e.messages))
 
                 return redirect('sindico_avisos')
 
@@ -990,11 +1002,13 @@ def editar_aviso_sindico(request, aviso_id):
 
         if arquivo:
 
-            content_type = getattr(arquivo, 'content_type', '')
+            try:
 
-            if content_type.startswith('video/') or str(arquivo.name).lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm')):
+                validar_upload_documento(arquivo, max_mb=5)
 
-                messages.error(request, "O envio de vídeos não é permitido.")
+            except ValidationError as e:
+
+                messages.error(request, " ".join(e.messages))
 
                 return redirect('sindico_avisos')
 
@@ -1258,11 +1272,13 @@ def areas_comuns_sindico(request):
 
                 if imagem:
 
-                    content_type = getattr(imagem, 'content_type', '')
+                    try:
 
-                    if content_type.startswith('video/') or str(imagem.name).lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm')):
+                        validar_upload_imagem(imagem, max_mb=5)
 
-                        messages.error(request, "O envio de vídeos não é permitido.")
+                    except ValidationError as e:
+
+                        messages.error(request, " ".join(e.messages))
 
                         return redirect('sindico_areas_comuns')
 
@@ -1318,11 +1334,13 @@ def areas_comuns_sindico(request):
 
                 if imagem_nova:
 
-                    content_type = getattr(imagem_nova, 'content_type', '')
+                    try:
 
-                    if content_type.startswith('video/') or str(imagem_nova.name).lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm')):
+                        validar_upload_imagem(imagem_nova, max_mb=5)
 
-                        messages.error(request, "O envio de vídeos não é permitido.")
+                    except ValidationError as e:
+
+                        messages.error(request, " ".join(e.messages))
 
                         return redirect('sindico_areas_comuns')
 
@@ -1416,11 +1434,13 @@ def reservas_sindico(request):
 
             if imagem:
 
-                content_type = getattr(imagem, 'content_type', '')
+                try:
 
-                if content_type.startswith('video/') or str(imagem.name).lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm')):
+                    validar_upload_imagem(imagem, max_mb=5)
 
-                    messages.error(request, "O envio de vídeos não é permitido.")
+                except ValidationError as e:
+
+                    messages.error(request, " ".join(e.messages))
 
                     return redirect('sindico_reservas')
 
@@ -1660,11 +1680,13 @@ def financeiro_sindico(request):
 
             if arquivo_boleto:
 
-                content_type = getattr(arquivo_boleto, 'content_type', '')
+                try:
 
-                if content_type.startswith('video/') or str(arquivo_boleto.name).lower().endswith(('.mp4', '.avi', '.mov', '.mkv', '.webm')):
+                    validar_upload_documento(arquivo_boleto, max_mb=5)
 
-                    messages.error(request, "O envio de vídeos não é permitido.")
+                except ValidationError as e:
+
+                    messages.error(request, " ".join(e.messages))
 
                     return redirect('sindico_financeiro')
 
@@ -2319,6 +2341,16 @@ def documentos_sindico(request):
         arquivo = request.FILES.get('arquivo')
 
         if titulo and arquivo:
+
+            try:
+
+                validar_upload_documento(arquivo, max_mb=10)
+
+            except ValidationError as e:
+
+                messages.error(request, " ".join(e.messages))
+
+                return redirect('sindico_documentos')
 
             DocumentoCondominio.objects.create(
 
