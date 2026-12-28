@@ -1,4 +1,10 @@
+import hashlib
+
+import hmac
+
 import json
+
+import re
 
 import threading
 
@@ -14,7 +20,7 @@ from django.core.signing import BadSignature, Signer, b64_decode, b64_encode
 
 from django.db import close_old_connections, connection, transaction
 
-from django.db.models import F
+from django.db.models import Count, F
 
 from django.utils import timezone
 
@@ -479,6 +485,107 @@ def calcular_quorum_pauta(pauta):
         'percentual': percentual,
         'percentual_barra': min(percentual, 100.0),
     }
+
+
+def _partes_naturais(texto):
+    limpo = (texto or '').strip().upper()
+    if not limpo:
+        return ()
+    return tuple(
+        (0, int(parte)) if parte.isdigit() else (1, parte)
+        for parte in re.split(r'(\d+)', limpo)
+        if parte
+    )
+
+
+def chave_ordenacao_unidade(bloco, apartamento):
+    """
+    Chave de ordenação natural por (bloco, apartamento), tratando números
+    ('2' < '10' < '101'), sufixos alfanuméricos ('101A') e bloco vazio.
+    """
+    return (_partes_naturais(bloco), _partes_naturais(apartamento))
+
+
+def montar_resumo_apuracao_pauta(pauta, agora=None):
+    """
+    Monta o resumo consolidado da apuração de uma pauta reutilizando
+    obter_status_pauta e calcular_quorum_pauta, cobrindo vencedora única,
+    empate e ausência de votos sem divisão por zero.
+    """
+    status = obter_status_pauta(pauta, agora=agora)
+    quorum = calcular_quorum_pauta(pauta)
+    abstencoes = max(0, quorum['total_elegiveis'] - quorum['total_votantes'])
+
+    opcoes_qs = pauta.opcoes.annotate(total_votos=Count('votos')).order_by('-total_votos', 'id')
+    opcoes_lista = list(opcoes_qs)
+    total_votantes = quorum['total_votantes']
+    max_votos = max((op.total_votos for op in opcoes_lista), default=0)
+
+    opcoes_apuradas = []
+    opcoes_vencedoras = []
+
+    for op in opcoes_lista:
+        votos_op = op.total_votos
+        percentual_op = round((votos_op / total_votantes) * 100.0, 1) if total_votantes > 0 else 0.0
+        eh_lider = max_votos > 0 and votos_op == max_votos
+        item = {
+            'id': op.id,
+            'texto': op.texto,
+            'votos': votos_op,
+            'percentual': percentual_op,
+            'percentual_barra': min(percentual_op, 100.0),
+            'eh_lider': eh_lider,
+        }
+        opcoes_apuradas.append(item)
+        if eh_lider:
+            opcoes_vencedoras.append(item)
+
+    if total_votantes == 0 or max_votos == 0:
+        resultado_tipo = 'SEM_VOTOS'
+    elif len(opcoes_vencedoras) == 1:
+        resultado_tipo = 'VENCEDORA_UNICA'
+    else:
+        resultado_tipo = 'EMPATE'
+
+    return {
+        'status': status,
+        'status_label': PAUTA_STATUS_LABELS.get(status, status),
+        'quorum': quorum,
+        'abstencoes': abstencoes,
+        'opcoes_apuradas': opcoes_apuradas,
+        'resultado_tipo': resultado_tipo,
+        'opcoes_vencedoras': opcoes_vencedoras,
+    }
+
+
+def gerar_codigo_autenticidade_ata(pauta, quorum, opcoes_apuradas, status=None):
+    """
+    Gera código determinístico HMAC-SHA256 usando settings.SECRET_KEY a partir
+    dos dados estruturais da pauta, status e apuração (sem coluna adicional no banco).
+    """
+    status_efetivo = status or obter_status_pauta(pauta)
+    payload = {
+        'pauta_id': pauta.id,
+        'condominio_id': pauta.condominio_id,
+        'titulo': pauta.titulo,
+        'data_inicio': pauta.data_inicio.isoformat() if pauta.data_inicio else '',
+        'data_fim': pauta.data_fim.isoformat() if pauta.data_fim else '',
+        'voto_secreto': bool(pauta.voto_secreto),
+        'abrangencia': pauta.abrangencia,
+        'bloco_alvo': (pauta.bloco_alvo or '').strip(),
+        'status': status_efetivo,
+        'total_elegiveis': int(quorum.get('total_elegiveis', 0)),
+        'total_votantes': int(quorum.get('total_votantes', 0)),
+        'opcoes': [
+            [int(op.get('id', 0)), str(op.get('texto', '')), int(op.get('votos', 0))]
+            for op in sorted(opcoes_apuradas, key=lambda o: int(o.get('id', 0)))
+        ],
+    }
+    mensagem = json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+    chave = str(settings.SECRET_KEY).encode('utf-8')
+    digest_hex = hmac.new(chave, mensagem, hashlib.sha256).hexdigest()[:16].upper()
+    blocos = '-'.join(digest_hex[i:i + 4] for i in range(0, 16, 4))
+    return f"ATA-{pauta.id}-{blocos}"
 
 
 def criar_reserva_area_comum(

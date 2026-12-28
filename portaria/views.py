@@ -1773,7 +1773,10 @@ from .models import (
 from .models_zelador import LivroOcorrenciaZelador, OrdemServicoZelador
 from .utils import (
     calcular_quorum_pauta,
+    chave_ordenacao_unidade,
+    gerar_codigo_autenticidade_ata,
     gerar_token_convite_reserva,
+    montar_resumo_apuracao_pauta,
     morador_elegivel_pauta,
     obter_status_pauta,
     validar_token_convite_reserva,
@@ -2416,6 +2419,110 @@ def sindico_excluir_pauta(request, pauta_id):
 
     messages.success(request, f"Pauta '{titulo_excluido}' excluída com sucesso!")
     return redirect('sindico_criar_pauta')
+
+
+@login_required
+def sindico_ata_pauta(request, pauta_id):
+    if not (is_sindico(request.user) or request.user.is_superuser):
+        messages.error(request, "Sem permissão.")
+        return redirect('home')
+
+    cond = get_condominio_ativo(request)
+    if not cond:
+        messages.error(request, "Condomínio não encontrado.")
+        return redirect('sindico_home')
+
+    pauta = get_object_or_404(
+        Pauta.objects.select_related('condominio'),
+        id=pauta_id,
+        condominio=cond,
+    )
+
+    agora = timezone.now()
+    resumo = montar_resumo_apuracao_pauta(pauta, agora=agora)
+    codigo_autenticidade = gerar_codigo_autenticidade_ata(
+        pauta,
+        resumo['quorum'],
+        resumo['opcoes_apuradas'],
+        status=resumo['status'],
+    )
+
+    def _formatar_unidade_label(bloco, apartamento):
+        b = (bloco or '').strip()
+        a = (apartamento or '').strip()
+        return f"Bloco {b} - Apto {a}" if b else f"Apto {a}"
+
+    votos_detalhados = None
+    unidades_participantes = None
+
+    if pauta.voto_secreto:
+        # Sigilo absoluto no backend: consulta estrita somente a (bloco, apartamento),
+        # sem carregar opção escolhida ou data/hora individual e ordenada por unidade.
+        pares_unidades = list(pauta.votos.values_list('bloco', 'apartamento'))
+        pares_unidades.sort(key=lambda par: chave_ordenacao_unidade(par[0], par[1]))
+        unidades_participantes = [
+            {
+                'bloco': (b or '').strip(),
+                'apartamento': (a or '').strip(),
+                'unidade_label': _formatar_unidade_label(b, a),
+            }
+            for b, a in pares_unidades
+        ]
+    else:
+        votos_qs = list(pauta.votos.select_related('opcao_escolhida').all())
+        votos_qs.sort(key=lambda v: chave_ordenacao_unidade(v.bloco, v.apartamento))
+        votos_detalhados = [
+            {
+                'bloco': (v.bloco or '').strip(),
+                'apartamento': (v.apartamento or '').strip(),
+                'unidade_label': _formatar_unidade_label(v.bloco, v.apartamento),
+                'opcao_texto': v.opcao_escolhida.texto,
+                'data_voto_local': timezone.localtime(v.data_voto) if timezone.is_aware(v.data_voto) else v.data_voto,
+            }
+            for v in votos_qs
+        ]
+
+    try:
+        sindico_perfil = getattr(request.user, 'sindico', None)
+    except (ObjectDoesNotExist, AttributeError):
+        sindico_perfil = None
+
+    emissor_nome = (
+        (sindico_perfil.nome if sindico_perfil and sindico_perfil.nome else None)
+        or request.user.get_full_name()
+        or request.user.username
+    )
+
+    data_inicio_local = timezone.localtime(pauta.data_inicio) if timezone.is_aware(pauta.data_inicio) else pauta.data_inicio
+    data_fim_local = timezone.localtime(pauta.data_fim) if timezone.is_aware(pauta.data_fim) else pauta.data_fim
+    emitido_em_local = timezone.localtime(agora) if timezone.is_aware(agora) else agora
+
+    if pauta.abrangencia == 'GERAL':
+        abrangencia_descricao = "Geral (Todas as unidades aprovadas)"
+    elif pauta.abrangencia == 'BLOCO':
+        abrangencia_descricao = f"Por Bloco (Bloco {pauta.bloco_alvo})"
+    else:
+        abrangencia_descricao = "Lista Manual (Moradores autorizados)"
+
+    return render(request, 'sindico/ata_pauta.html', {
+        'condominio': pauta.condominio,
+        'pauta': pauta,
+        'status': resumo['status'],
+        'status_label': resumo['status_label'],
+        'quorum': resumo['quorum'],
+        'abstencoes': resumo['abstencoes'],
+        'opcoes_apuradas': resumo['opcoes_apuradas'],
+        'resultado_tipo': resumo['resultado_tipo'],
+        'opcoes_vencedoras': resumo['opcoes_vencedoras'],
+        'votos_detalhados': votos_detalhados,
+        'unidades_participantes': unidades_participantes,
+        'abrangencia_descricao': abrangencia_descricao,
+        'data_inicio_local': data_inicio_local,
+        'data_fim_local': data_fim_local,
+        'emitido_em_local': emitido_em_local,
+        'emissor_nome': emissor_nome,
+        'codigo_autenticidade': codigo_autenticidade,
+    })
 
 @login_required
 def api_moradores_por_bloco(request):

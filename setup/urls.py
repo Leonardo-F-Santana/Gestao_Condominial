@@ -398,6 +398,7 @@ urlpatterns += [
     path('sindico/pautas/<int:pauta_id>/prorrogar/', portaria_views.sindico_prorrogar_pauta, name='sindico_prorrogar_pauta'),
     path('sindico/pautas/<int:pauta_id>/editar/', portaria_views.sindico_editar_pauta, name='sindico_editar_pauta'),
     path('sindico/pautas/<int:pauta_id>/excluir/', portaria_views.sindico_excluir_pauta, name='sindico_excluir_pauta'),
+    path('sindico/pautas/<int:pauta_id>/ata/', portaria_views.sindico_ata_pauta, name='sindico_ata_pauta'),
     path('sindico/api/moradores-bloco/', portaria_views.api_moradores_por_bloco, name='api_moradores_por_bloco'),
     path('sindico/pautas/<int:pauta_id>/resultados/', portaria_views.sindico_resultados_pauta, name='sindico_resultados_pauta'),
     path('morador/pautas/', portaria_views.morador_pautas_lista, name='morador_pautas_lista'),

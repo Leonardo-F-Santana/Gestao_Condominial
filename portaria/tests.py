@@ -421,3 +421,161 @@ class AssembleiaGestaoQuorumTests(TestCase):
         pauta_a.refresh_from_db()
         self.assertEqual(pauta_a.titulo, 'Pauta Teste')
         self.assertEqual(obter_status_pauta(pauta_a), 'ATIVA')
+
+
+from .utils import chave_ordenacao_unidade, gerar_codigo_autenticidade_ata, montar_resumo_apuracao_pauta
+
+
+class AssembleiaAtaOficialTests(TestCase):
+    def setUp(self):
+        self.cond_a = Condominio.objects.create(nome='Residencial Ata Alfa', endereco='Av. Central, 500')
+        self.cond_b = Condominio.objects.create(nome='Residencial Ata Beta', endereco='Av. Sul, 900')
+
+        self.user_sindico_a = User.objects.create_user(
+            username='sindico_ata_a', password='Password@123', tipo_usuario='sindico'
+        )
+        self.user_sindico_a.condominios.add(self.cond_a)
+        Sindico.objects.create(usuario=self.user_sindico_a, condominio=self.cond_a, nome='Síndico Alfa')
+
+        self.user_sindico_b = User.objects.create_user(
+            username='sindico_ata_b', password='Password@123', tipo_usuario='sindico'
+        )
+        self.user_sindico_b.condominios.add(self.cond_b)
+        Sindico.objects.create(usuario=self.user_sindico_b, condominio=self.cond_b, nome='Síndico Beta')
+
+        self.user_m1 = User.objects.create_user(username='mor_ata_1', password='Password@123', tipo_usuario='morador')
+        self.user_m1.condominios.add(self.cond_a)
+        self.m_a2 = Morador.objects.create(
+            usuario=self.user_m1, condominio=self.cond_a, nome='Morador A2',
+            bloco='A', apartamento='2', status_aprovacao='APROVADO',
+        )
+        self.m_a10 = Morador.objects.create(
+            condominio=self.cond_a, nome='Morador A10',
+            bloco='A', apartamento='10', status_aprovacao='APROVADO',
+        )
+        self.m_b101a = Morador.objects.create(
+            condominio=self.cond_a, nome='Morador B101A',
+            bloco='B', apartamento='101A', status_aprovacao='APROVADO',
+        )
+        self.m_b200 = Morador.objects.create(
+            condominio=self.cond_a, nome='Morador B200',
+            bloco='B', apartamento='200', status_aprovacao='APROVADO',
+        )
+
+        self.client_sa = Client()
+        self.client_sa.force_login(self.user_sindico_a)
+
+        self.client_sb = Client()
+        self.client_sb.force_login(self.user_sindico_b)
+
+    def _criar_pauta(self, *, voto_secreto=False, delta_inicio_h=-3, delta_fim_h=-1):
+        agora = timezone.now()
+        pauta = Pauta.objects.create(
+            condominio=self.cond_a,
+            titulo='Reforma da Fachada',
+            descricao='Aprovação do orçamento de pintura.',
+            data_inicio=agora + timedelta(hours=delta_inicio_h),
+            data_fim=agora + timedelta(hours=delta_fim_h),
+            voto_secreto=voto_secreto,
+            abrangencia='GERAL',
+        )
+        op1 = Opcao.objects.create(pauta=pauta, texto='Aprovar Orçamento')
+        op2 = Opcao.objects.create(pauta=pauta, texto='Rejeitar Orçamento')
+        return pauta, op1, op2
+
+    def test_ata_pauta_aberta_exibe_votos_quorum_e_codigo_deterministico(self):
+        pauta, op1, op2 = self._criar_pauta(voto_secreto=False)
+        # Registra fora de ordem natural para validar ordenação (2 < 10 < 101A)
+        Voto.objects.create(pauta=pauta, morador=self.m_b101a, opcao_escolhida=op1, bloco='B', apartamento='101A')
+        Voto.objects.create(pauta=pauta, morador=self.m_a10, opcao_escolhida=op2, bloco='A', apartamento='10')
+        Voto.objects.create(pauta=pauta, morador=self.m_a2, opcao_escolhida=op1, bloco='A', apartamento='2')
+
+        url = reverse('sindico_ata_pauta', kwargs={'pauta_id': pauta.id})
+        resp = self.client_sa.get(url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context['resultado_tipo'], 'VENCEDORA_UNICA')
+        self.assertEqual(resp.context['quorum']['total_elegiveis'], 4)
+        self.assertEqual(resp.context['quorum']['total_votantes'], 3)
+        self.assertEqual(resp.context['abstencoes'], 1)
+        self.assertIsNone(resp.context['unidades_participantes'])
+
+        detalhes = resp.context['votos_detalhados']
+        self.assertEqual(
+            [v['unidade_label'] for v in detalhes],
+            ['Bloco A - Apto 2', 'Bloco A - Apto 10', 'Bloco B - Apto 101A'],
+        )
+        codigo_1 = resp.context['codigo_autenticidade']
+        self.assertTrue(codigo_1.startswith(f'ATA-{pauta.id}-'))
+        self.assertContains(resp, 'ATA DE APURAÇÃO DE VOTAÇÃO ONLINE')
+        self.assertContains(resp, 'Aprovar Orçamento')
+        self.assertContains(resp, 'Bloco A - Apto 2')
+        self.assertContains(resp, codigo_1)
+
+        # Determinismo do código HMAC para o mesmo estado
+        resp2 = self.client_sa.get(url)
+        self.assertEqual(resp2.context['codigo_autenticidade'], codigo_1)
+
+    def test_ata_pauta_secreta_preserva_sigilo_e_ordena_lista_presenca(self):
+        pauta, op1, op2 = self._criar_pauta(voto_secreto=True)
+        # Ordem cronológica propositalmente diferente da ordem natural de unidades
+        Voto.objects.create(pauta=pauta, morador=self.m_b101a, opcao_escolhida=op2, bloco='B', apartamento='101A')
+        Voto.objects.create(pauta=pauta, morador=self.m_a10, opcao_escolhida=op1, bloco='A', apartamento='10')
+        Voto.objects.create(pauta=pauta, morador=self.m_a2, opcao_escolhida=op1, bloco='A', apartamento='2')
+
+        url = reverse('sindico_ata_pauta', kwargs={'pauta_id': pauta.id})
+        resp = self.client_sa.get(url)
+        self.assertEqual(resp.status_code, 200)
+
+        # Backend NÃO pode enviar votos_detalhados nem vínculo com opção na lista de presença
+        self.assertIsNone(resp.context['votos_detalhados'])
+        participantes = resp.context['unidades_participantes']
+        self.assertEqual(
+            [u['unidade_label'] for u in participantes],
+            ['Bloco A - Apto 2', 'Bloco A - Apto 10', 'Bloco B - Apto 101A'],
+        )
+        for item in participantes:
+            self.assertEqual(set(item.keys()), {'bloco', 'apartamento', 'unidade_label'})
+
+        self.assertContains(resp, 'Garantia de Sigilo do Voto')
+        self.assertContains(resp, 'Lista de Presença (Unidades Participantes)')
+        self.assertNotContains(resp, 'Registro Nominal de Votos por Unidade')
+        self.assertNotContains(resp, 'Opção Escolhida')
+
+    def test_ata_empate_e_zero_votos(self):
+        # Cenário de 0 votos (sem divisão por zero)
+        pauta_vazia, _, _ = self._criar_pauta(voto_secreto=False, delta_inicio_h=-1, delta_fim_h=3)
+        resp_vazia = self.client_sa.get(reverse('sindico_ata_pauta', kwargs={'pauta_id': pauta_vazia.id}))
+        self.assertEqual(resp_vazia.status_code, 200)
+        self.assertEqual(resp_vazia.context['resultado_tipo'], 'SEM_VOTOS')
+        self.assertEqual(resp_vazia.context['abstencoes'], 4)
+        self.assertContains(resp_vazia, 'Nenhum voto registrado')
+
+        # Cenário de empate
+        pauta_empate, op1, op2 = self._criar_pauta(voto_secreto=False)
+        Voto.objects.create(pauta=pauta_empate, morador=self.m_a2, opcao_escolhida=op1, bloco='A', apartamento='2')
+        Voto.objects.create(pauta=pauta_empate, morador=self.m_a10, opcao_escolhida=op2, bloco='A', apartamento='10')
+
+        resp_empate = self.client_sa.get(reverse('sindico_ata_pauta', kwargs={'pauta_id': pauta_empate.id}))
+        self.assertEqual(resp_empate.status_code, 200)
+        self.assertEqual(resp_empate.context['resultado_tipo'], 'EMPATE')
+        self.assertEqual(len(resp_empate.context['opcoes_vencedoras']), 2)
+        self.assertContains(resp_empate, 'Empate')
+
+    def test_ata_bloqueio_anonimo_morador_e_cross_tenant(self):
+        pauta, _, _ = self._criar_pauta(voto_secreto=False)
+        url = reverse('sindico_ata_pauta', kwargs={'pauta_id': pauta.id})
+
+        # Anônimo -> redirect para login (302)
+        anon = Client()
+        resp_anon = anon.get(url)
+        self.assertEqual(resp_anon.status_code, 302)
+
+        # Morador -> bloqueado (302 para home)
+        client_m = Client()
+        client_m.force_login(self.user_m1)
+        resp_m = client_m.get(url)
+        self.assertEqual(resp_m.status_code, 302)
+
+        # Síndico B (outro condomínio) -> HTTP 404
+        resp_sb = self.client_sb.get(url)
+        self.assertEqual(resp_sb.status_code, 404)
