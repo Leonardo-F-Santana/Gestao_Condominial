@@ -724,11 +724,26 @@
     color: #ffffff;
     padding: 1rem 1rem 0.9rem;
     flex-shrink: 0;
+    min-height: 64px;
+    overflow: hidden;
+}
+
+.morador-offcanvas-brand {
+    min-width: 0;
+    overflow: hidden;
+}
+
+.morador-offcanvas-header .btn-close {
+    flex-shrink: 0;
+    position: relative;
+    z-index: 2;
 }
 
 .morador-offcanvas-logo {
-    width: 30px;
-    height: 30px;
+    width: 36px;
+    height: 36px;
+    max-width: 36px;
+    max-height: 36px;
     object-fit: contain;
     border-radius: 8px;
     background: rgba(255, 255, 255, 0.16);

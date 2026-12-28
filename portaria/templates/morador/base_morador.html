@@ -15,7 +15,7 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="{% static 'css/morador.css' %}">
+    <link rel="stylesheet" href="{% static 'css/morador.css' %}?v=20261228">
 </head>
 <body>
     {% include "includes/splash_screen.html" %}
@@ -168,14 +168,14 @@
     <!-- Gaveta Lateral Mobile / Tablet (< 992px) — Estilo App Moderno (Grade 2 Colunas) -->
     <div class="offcanvas offcanvas-end morador-offcanvas d-lg-none" tabindex="-1" id="moradorOffcanvasMenu" aria-labelledby="moradorOffcanvasLabel">
         <div class="offcanvas-header morador-offcanvas-header align-items-start">
-            <div class="min-w-0 flex-grow-1 pe-2">
-                <div class="d-flex align-items-center gap-2">
+            <div class="morador-offcanvas-brand flex-grow-1 pe-2" style="min-width: 0; overflow: hidden;">
+                <div class="d-flex align-items-center gap-2" style="min-width: 0;">
                     {% if condominio_atual and condominio_atual.logo %}
-                    <img src="{{ condominio_atual.logo.url }}" alt="{{ condominio_atual.nome }}" class="morador-offcanvas-logo" onerror="this.style.display='none'">
+                    <img src="{{ condominio_atual.logo.url }}" alt="{{ condominio_atual.nome }}" width="36" height="36" class="morador-offcanvas-logo" style="width: 36px; height: 36px; max-width: 36px; max-height: 36px; object-fit: contain; flex-shrink: 0;" onerror="this.style.display='none'">
                     {% else %}
-                    <img src="/img/logo.ico" alt="Logo" class="morador-offcanvas-logo" onerror="this.style.display='none'">
+                    <img src="/img/logo.ico" alt="Logo" width="36" height="36" class="morador-offcanvas-logo" style="width: 36px; height: 36px; max-width: 36px; max-height: 36px; object-fit: contain; flex-shrink: 0;" onerror="this.style.display='none'">
                     {% endif %}
-                    <h6 class="offcanvas-title fw-bold text-white mb-0 text-truncate" id="moradorOffcanvasLabel">
+                    <h6 class="offcanvas-title fw-bold text-white mb-0 text-truncate" id="moradorOffcanvasLabel" style="min-width: 0;">
                         {% if condominio_atual %}{{ condominio_atual.nome }}{% else %}Splash Residence Club{% endif %}
                     </h6>
                 </div>
@@ -184,7 +184,7 @@
                         <i class="bi bi-person-circle me-1"></i>{% if morador and morador.nome %}{{ morador.nome }}{% else %}{{ request.user.get_full_name|default:request.user.username }}{% endif %}
                     </div>
                     {% if morador and morador.bloco or morador and morador.apartamento %}
-                    <div class="morador-offcanvas-unit text-white-85">
+                    <div class="morador-offcanvas-unit text-white-85 text-truncate">
                         {% if morador.bloco and morador.apartamento %}
                             Bloco {{ morador.bloco }} · Apto {{ morador.apartamento }}
                         {% elif morador.apartamento %}
@@ -196,7 +196,7 @@
                     {% endif %}
                 </div>
             </div>
-            <button type="button" class="btn-close btn-close-white mt-1 flex-shrink-0" data-bs-dismiss="offcanvas" aria-label="Fechar menu"></button>
+            <button type="button" class="btn-close btn-close-white mt-1 flex-shrink-0" style="position: relative; z-index: 2; flex-shrink: 0;" data-bs-dismiss="offcanvas" aria-label="Fechar menu"></button>
         </div>
 
         <div class="offcanvas-body morador-offcanvas-body">
