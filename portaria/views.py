@@ -1772,8 +1772,10 @@ from .models import (
 )
 from .models_zelador import LivroOcorrenciaZelador, OrdemServicoZelador
 from .utils import (
+    calcular_quorum_pauta,
     gerar_token_convite_reserva,
     morador_elegivel_pauta,
+    obter_status_pauta,
     validar_token_convite_reserva,
 )
 from portaria.views_sindico import get_condominio_ativo, is_sindico
@@ -2038,6 +2040,97 @@ def logo_publica_condominio(request, codigo_convite):
     return response
 
 
+def _parse_datetime_local(raw_value):
+    dt = parse_datetime((raw_value or '').strip())
+    if not dt:
+        return None
+    if settings.USE_TZ and timezone.is_naive(dt):
+        dt = timezone.make_aware(dt, timezone.get_current_timezone())
+    return dt
+
+
+def _format_datetime_local(dt):
+    if not dt:
+        return ''
+    if timezone.is_aware(dt):
+        dt = timezone.localtime(dt)
+    return dt.strftime('%Y-%m-%dT%H:%M')
+
+
+def _validar_dados_pauta(request, cond):
+    titulo = (request.POST.get('titulo') or '').strip()
+    descricao = (request.POST.get('descricao') or '').strip()
+    data_inicio_raw = (request.POST.get('data_inicio') or '').strip()
+    data_fim_raw = (request.POST.get('data_fim') or '').strip()
+    abrangencia = (
+        (request.POST.get('abrangencia') or '').strip()
+        if 'abrangencia' in request.POST
+        else 'GERAL'
+    )
+
+    opcoes = [opt.strip() for opt in request.POST.getlist('opcoes[]') if opt.strip()]
+
+    if not (titulo and descricao and data_inicio_raw and data_fim_raw and len(opcoes) >= 2):
+        return None, "Preencha todos os campos e adicione pelo menos 2 opções."
+
+    if abrangencia not in {'GERAL', 'BLOCO', 'MANUAL'}:
+        return None, "Abrangência da votação inválida."
+
+    dt_inicio = _parse_datetime_local(data_inicio_raw)
+    dt_fim = _parse_datetime_local(data_fim_raw)
+    if not dt_inicio or not dt_fim:
+        return None, "Datas de início e fim inválidas."
+
+    if dt_fim <= dt_inicio:
+        return None, "A data/hora de fim deve ser posterior à data/hora de início."
+
+    bloco_alvo = None
+    moradores_autorizados = []
+
+    if abrangencia == 'BLOCO':
+        bloco_alvo = (request.POST.get('bloco_alvo') or '').strip()
+        if not bloco_alvo:
+            return None, "Selecione um bloco alvo para a votação por bloco."
+        bloco_existe = Morador.objects.filter(
+            condominio=cond, bloco=bloco_alvo
+        ).exclude(bloco='').exists()
+        if not bloco_existe:
+            return None, "O bloco selecionado não pertence ao condomínio ativo."
+    elif abrangencia == 'MANUAL':
+        raw_ids = [item.strip() for item in request.POST.getlist('votos_autorizados') if item.strip()]
+        if not raw_ids:
+            return None, "Selecione pelo menos um morador autorizado para a votação manual."
+        ids_unicos = set()
+        for item in raw_ids:
+            if not item.isdigit():
+                return None, "Lista de moradores autorizados contém identificadores inválidos."
+            ids_unicos.add(int(item))
+        moradores_autorizados = list(
+            Morador.objects.filter(
+                id__in=ids_unicos,
+                condominio=cond,
+                status_aprovacao='APROVADO',
+            )
+        )
+        if len(moradores_autorizados) != len(ids_unicos):
+            return None, (
+                "Um ou mais moradores selecionados não pertencem a este condomínio "
+                "ou não estão com o cadastro aprovado."
+            )
+
+    return {
+        'titulo': titulo,
+        'descricao': descricao,
+        'data_inicio': dt_inicio,
+        'data_fim': dt_fim,
+        'opcoes': opcoes,
+        'voto_secreto': request.POST.get('voto_secreto') == 'on',
+        'abrangencia': abrangencia,
+        'bloco_alvo': bloco_alvo,
+        'moradores_autorizados': moradores_autorizados,
+    }, None
+
+
 @login_required
 def sindico_criar_pauta(request):
     if not (is_sindico(request.user) or request.user.is_superuser):
@@ -2050,139 +2143,279 @@ def sindico_criar_pauta(request):
         return redirect('sindico_home')
 
     if request.method == 'POST':
-        titulo = (request.POST.get('titulo') or '').strip()
-        descricao = (request.POST.get('descricao') or '').strip()
-        data_inicio_raw = (request.POST.get('data_inicio') or '').strip()
-        data_fim_raw = (request.POST.get('data_fim') or '').strip()
-        abrangencia = (
-            (request.POST.get('abrangencia') or '').strip()
-            if 'abrangencia' in request.POST
-            else 'GERAL'
-        )
-        
-        opcoes = request.POST.getlist('opcoes[]')
-        opcoes = [opt.strip() for opt in opcoes if opt.strip()]
-
-        if not (titulo and descricao and data_inicio_raw and data_fim_raw and len(opcoes) >= 2):
-            messages.error(request, "Preencha todos os campos e adicione pelo menos 2 opções.")
-        elif abrangencia not in {'GERAL', 'BLOCO', 'MANUAL'}:
-            messages.error(request, "Abrangência da votação inválida.")
+        dados, erro = _validar_dados_pauta(request, cond)
+        if erro:
+            messages.error(request, erro)
         else:
-            dt_inicio = parse_datetime(data_inicio_raw)
-            dt_fim = parse_datetime(data_fim_raw)
-            if not dt_inicio or not dt_fim:
-                messages.error(request, "Datas de início e fim inválidas.")
-            else:
-                if timezone.is_naive(dt_inicio):
-                    dt_inicio = timezone.make_aware(dt_inicio, timezone.get_current_timezone())
-                if timezone.is_naive(dt_fim):
-                    dt_fim = timezone.make_aware(dt_fim, timezone.get_current_timezone())
+            try:
+                with transaction.atomic():
+                    pauta = Pauta.objects.create(
+                        condominio=cond,
+                        titulo=dados['titulo'],
+                        descricao=dados['descricao'],
+                        data_inicio=dados['data_inicio'],
+                        data_fim=dados['data_fim'],
+                        voto_secreto=dados['voto_secreto'],
+                        abrangencia=dados['abrangencia'],
+                        bloco_alvo=dados['bloco_alvo'],
+                    )
+                    for texto_opcao in dados['opcoes']:
+                        Opcao.objects.create(pauta=pauta, texto=texto_opcao)
+                    if dados['abrangencia'] == 'MANUAL':
+                        pauta.votos_autorizados.set(dados['moradores_autorizados'])
 
-                if dt_fim <= dt_inicio:
-                    messages.error(request, "A data/hora de fim deve ser posterior à data/hora de início.")
-                else:
-                    bloco_alvo = None
-                    moradores_autorizados = []
-                    erro_segmentacao = None
+                # Dispara notificações push apenas aos moradores elegíveis e aprovados do condomínio
+                try:
+                    url_pautas = reverse('morador_pautas_lista')
+                    moradores_notificar = Morador.objects.filter(
+                        condominio=cond,
+                        status_aprovacao='APROVADO',
+                        usuario__isnull=False,
+                    )
+                    if dados['abrangencia'] == 'BLOCO':
+                        moradores_notificar = moradores_notificar.filter(bloco=dados['bloco_alvo'])
+                    elif dados['abrangencia'] == 'MANUAL':
+                        moradores_notificar = moradores_notificar.filter(
+                            id__in=[m.id for m in dados['moradores_autorizados']]
+                        )
+                    for m in moradores_notificar:
+                        disparar_push_individual(
+                            usuario=m.usuario,
+                            titulo="Nova Assembleia Digital",
+                            mensagem=f"Votação aberta: {pauta.titulo}",
+                            link=url_pautas,
+                            condominio=cond,
+                        )
+                except Exception as ex:
+                    print("Erro ao disparar push:", ex)
 
-                    if abrangencia == 'BLOCO':
-                        bloco_alvo = (request.POST.get('bloco_alvo') or '').strip()
-                        if not bloco_alvo:
-                            erro_segmentacao = "Selecione um bloco alvo para a votação por bloco."
-                        else:
-                            bloco_existe = Morador.objects.filter(
-                                condominio=cond, bloco=bloco_alvo
-                            ).exclude(bloco='').exists()
-                            if not bloco_existe:
-                                erro_segmentacao = "O bloco selecionado não pertence ao condomínio ativo."
-                    elif abrangencia == 'MANUAL':
-                        raw_ids = [item.strip() for item in request.POST.getlist('votos_autorizados') if item.strip()]
-                        if not raw_ids:
-                            erro_segmentacao = "Selecione pelo menos um morador autorizado para a votação manual."
-                        else:
-                            ids_unicos = set()
-                            for item in raw_ids:
-                                if not item.isdigit():
-                                    erro_segmentacao = "Lista de moradores autorizados contém identificadores inválidos."
-                                    break
-                                ids_unicos.add(int(item))
-                            if not erro_segmentacao:
-                                moradores_autorizados = list(
-                                    Morador.objects.filter(
-                                        id__in=ids_unicos,
-                                        condominio=cond,
-                                        status_aprovacao='APROVADO',
-                                    )
-                                )
-                                if len(moradores_autorizados) != len(ids_unicos):
-                                    erro_segmentacao = (
-                                        "Um ou mais moradores selecionados não pertencem a este condomínio "
-                                        "ou não estão com o cadastro aprovado."
-                                    )
-
-                    if erro_segmentacao:
-                        messages.error(request, erro_segmentacao)
-                    else:
-                        voto_secreto = request.POST.get('voto_secreto') == 'on'
-                        try:
-                            with transaction.atomic():
-                                pauta = Pauta.objects.create(
-                                    condominio=cond,
-                                    titulo=titulo,
-                                    descricao=descricao,
-                                    data_inicio=dt_inicio,
-                                    data_fim=dt_fim,
-                                    voto_secreto=voto_secreto,
-                                    abrangencia=abrangencia,
-                                    bloco_alvo=bloco_alvo,
-                                )
-                                for texto_opcao in opcoes:
-                                    Opcao.objects.create(pauta=pauta, texto=texto_opcao)
-                                if abrangencia == 'MANUAL':
-                                    pauta.votos_autorizados.set(moradores_autorizados)
-
-                            # Dispara notificações push apenas aos moradores elegíveis e aprovados do condomínio
-                            try:
-                                url_pautas = reverse('morador_pautas_lista')
-                                moradores_notificar = Morador.objects.filter(
-                                    condominio=cond,
-                                    status_aprovacao='APROVADO',
-                                    usuario__isnull=False,
-                                )
-                                if abrangencia == 'BLOCO':
-                                    moradores_notificar = moradores_notificar.filter(bloco=bloco_alvo)
-                                elif abrangencia == 'MANUAL':
-                                    moradores_notificar = moradores_notificar.filter(
-                                        id__in=[m.id for m in moradores_autorizados]
-                                    )
-                                for m in moradores_notificar:
-                                    disparar_push_individual(
-                                        usuario=m.usuario,
-                                        titulo="Nova Assembleia Digital",
-                                        mensagem=f"Votação aberta: {pauta.titulo}",
-                                        link=url_pautas
-                                    )
-                            except Exception as ex:
-                                print("Erro ao disparar push:", ex)
-
-                            messages.success(request, "Pauta criada com sucesso!")
-                            return redirect('sindico_criar_pauta')
-                        except Exception as e:
-                            messages.error(request, f"Erro ao criar pauta: {str(e)}")
+                messages.success(request, "Pauta criada com sucesso!")
+                return redirect('sindico_criar_pauta')
+            except Exception as e:
+                messages.error(request, f"Erro ao criar pauta: {str(e)}")
 
     agora = timezone.now()
-    pautas_todas = Pauta.objects.filter(condominio=cond).order_by('-data_inicio')
-    pautas_encerradas = pautas_todas.filter(data_fim__lt=agora)
-    
+    pautas_todas = list(
+        Pauta.objects.filter(condominio=cond)
+        .prefetch_related('opcoes', 'votos_autorizados')
+        .order_by('-data_inicio')
+    )
+    pautas_ativas = []
+    pautas_agendadas = []
+    pautas_encerradas = []
+    pautas_edit_data = {}
+
+    for pauta in pautas_todas:
+        status_atual = obter_status_pauta(pauta, agora)
+        quorum = calcular_quorum_pauta(pauta)
+        pauta.status_atual = status_atual
+        pauta.quorum = quorum
+        pauta.total_votos = quorum['total_votantes']
+        pauta.pode_editar_excluir = (pauta.total_votos == 0)
+        pauta.data_inicio_local = _format_datetime_local(pauta.data_inicio)
+        pauta.data_fim_local = _format_datetime_local(pauta.data_fim)
+
+        if status_atual == 'ATIVA':
+            pautas_ativas.append(pauta)
+        elif status_atual == 'AGENDADA':
+            pautas_agendadas.append(pauta)
+        else:
+            pautas_encerradas.append(pauta)
+
+        if pauta.pode_editar_excluir:
+            autorizados = [
+                m for m in pauta.votos_autorizados.all()
+                if m.condominio_id == cond.id
+            ]
+            autorizados_ids = [m.id for m in autorizados]
+            autorizados_blocos = sorted({
+                (m.bloco or '').strip()
+                for m in autorizados
+                if (m.bloco or '').strip()
+            })
+            autorizados_sem_bloco = [
+                {'id': m.id, 'nome': m.nome, 'apartamento': m.apartamento}
+                for m in autorizados
+                if not (m.bloco or '').strip()
+            ]
+            pautas_edit_data[str(pauta.id)] = {
+                'id': pauta.id,
+                'edit_url': reverse('sindico_editar_pauta', kwargs={'pauta_id': pauta.id}),
+                'titulo': pauta.titulo,
+                'descricao': pauta.descricao,
+                'data_inicio': pauta.data_inicio_local,
+                'data_fim': pauta.data_fim_local,
+                'voto_secreto': pauta.voto_secreto,
+                'abrangencia': pauta.abrangencia,
+                'bloco_alvo': pauta.bloco_alvo or '',
+                'opcoes': [op.texto for op in pauta.opcoes.all()],
+                'votos_autorizados_ids': autorizados_ids,
+                'votos_autorizados_blocos': autorizados_blocos,
+                'votos_autorizados_sem_bloco': autorizados_sem_bloco,
+            }
+
+    contadores_status = {
+        'todas': len(pautas_todas),
+        'ativas': len(pautas_ativas),
+        'agendadas': len(pautas_agendadas),
+        'encerradas': len(pautas_encerradas),
+    }
+
     blocos_disponiveis = Morador.objects.filter(condominio=cond).values_list('bloco', flat=True).distinct().exclude(bloco__isnull=True).exclude(bloco__exact='').order_by('bloco')
 
     return render(request, 'sindico/criar_pauta.html', {
-        'condominio_atual': cond, 
+        'condominio_atual': cond,
         'condominio': cond,
         'pautas': pautas_todas,
+        'pautas_ativas': pautas_ativas,
+        'pautas_agendadas': pautas_agendadas,
         'pautas_encerradas': pautas_encerradas,
-        'blocos_disponiveis': blocos_disponiveis
+        'contadores_status': contadores_status,
+        'pautas_edit_data': pautas_edit_data,
+        'blocos_disponiveis': blocos_disponiveis,
     })
+
+
+@login_required
+def sindico_encerrar_pauta(request, pauta_id):
+    if not (is_sindico(request.user) or request.user.is_superuser):
+        messages.error(request, "Sem permissão.")
+        return redirect('home')
+
+    if request.method != 'POST':
+        return redirect('sindico_criar_pauta')
+
+    cond = get_condominio_ativo(request)
+    if not cond:
+        messages.error(request, "Condomínio não encontrado.")
+        return redirect('sindico_home')
+
+    with transaction.atomic():
+        pauta = get_object_or_404(Pauta.objects.select_for_update(), id=pauta_id, condominio=cond)
+        agora = timezone.now()
+        if obter_status_pauta(pauta, agora) != 'ATIVA':
+            messages.error(request, "Apenas pautas ativas podem ser encerradas antecipadamente.")
+            return redirect('sindico_criar_pauta')
+
+        pauta.data_fim = agora
+        pauta.save(update_fields=['data_fim'])
+
+    messages.success(request, f"Pauta '{pauta.titulo}' encerrada antecipadamente com sucesso!")
+    return redirect('sindico_criar_pauta')
+
+
+@login_required
+def sindico_prorrogar_pauta(request, pauta_id):
+    if not (is_sindico(request.user) or request.user.is_superuser):
+        messages.error(request, "Sem permissão.")
+        return redirect('home')
+
+    if request.method != 'POST':
+        return redirect('sindico_criar_pauta')
+
+    cond = get_condominio_ativo(request)
+    if not cond:
+        messages.error(request, "Condomínio não encontrado.")
+        return redirect('sindico_home')
+
+    nova_dt_fim = _parse_datetime_local(request.POST.get('nova_data_fim'))
+    if not nova_dt_fim:
+        messages.error(request, "Informe uma nova data/hora de encerramento válida.")
+        return redirect('sindico_criar_pauta')
+
+    with transaction.atomic():
+        pauta = get_object_or_404(Pauta.objects.select_for_update(), id=pauta_id, condominio=cond)
+        agora = timezone.now()
+        if obter_status_pauta(pauta, agora) not in ('ATIVA', 'AGENDADA'):
+            messages.error(request, "Apenas pautas ativas ou agendadas podem ter o prazo prorrogado.")
+            return redirect('sindico_criar_pauta')
+
+        if nova_dt_fim <= agora or nova_dt_fim <= pauta.data_inicio:
+            messages.error(
+                request,
+                "A nova data/hora de fim deve ser posterior ao horário atual e à data/hora de início da pauta.",
+            )
+            return redirect('sindico_criar_pauta')
+
+        pauta.data_fim = nova_dt_fim
+        pauta.save(update_fields=['data_fim'])
+
+    messages.success(request, f"Prazo da pauta '{pauta.titulo}' prorrogado com sucesso!")
+    return redirect('sindico_criar_pauta')
+
+
+@login_required
+def sindico_editar_pauta(request, pauta_id):
+    if not (is_sindico(request.user) or request.user.is_superuser):
+        messages.error(request, "Sem permissão.")
+        return redirect('home')
+
+    if request.method != 'POST':
+        return redirect('sindico_criar_pauta')
+
+    cond = get_condominio_ativo(request)
+    if not cond:
+        messages.error(request, "Condomínio não encontrado.")
+        return redirect('sindico_home')
+
+    dados, erro = _validar_dados_pauta(request, cond)
+    if erro:
+        messages.error(request, erro)
+        return redirect('sindico_criar_pauta')
+
+    with transaction.atomic():
+        pauta = get_object_or_404(Pauta.objects.select_for_update(), id=pauta_id, condominio=cond)
+        if pauta.votos.exists():
+            messages.error(request, "Não é possível editar uma pauta que já possui votos registrados.")
+            return redirect('sindico_criar_pauta')
+
+        pauta.titulo = dados['titulo']
+        pauta.descricao = dados['descricao']
+        pauta.data_inicio = dados['data_inicio']
+        pauta.data_fim = dados['data_fim']
+        pauta.voto_secreto = dados['voto_secreto']
+        pauta.abrangencia = dados['abrangencia']
+        pauta.bloco_alvo = dados['bloco_alvo']
+        pauta.save()
+
+        pauta.opcoes.all().delete()
+        for texto_opcao in dados['opcoes']:
+            Opcao.objects.create(pauta=pauta, texto=texto_opcao)
+
+        if dados['abrangencia'] == 'MANUAL':
+            pauta.votos_autorizados.set(dados['moradores_autorizados'])
+        else:
+            pauta.votos_autorizados.clear()
+
+    messages.success(request, f"Pauta '{pauta.titulo}' atualizada com sucesso!")
+    return redirect('sindico_criar_pauta')
+
+
+@login_required
+def sindico_excluir_pauta(request, pauta_id):
+    if not (is_sindico(request.user) or request.user.is_superuser):
+        messages.error(request, "Sem permissão.")
+        return redirect('home')
+
+    if request.method != 'POST':
+        return redirect('sindico_criar_pauta')
+
+    cond = get_condominio_ativo(request)
+    if not cond:
+        messages.error(request, "Condomínio não encontrado.")
+        return redirect('sindico_home')
+
+    with transaction.atomic():
+        pauta = get_object_or_404(Pauta.objects.select_for_update(), id=pauta_id, condominio=cond)
+        if pauta.votos.exists():
+            messages.error(request, "Não é possível excluir uma pauta que já possui votos registrados.")
+            return redirect('sindico_criar_pauta')
+
+        titulo_excluido = pauta.titulo
+        pauta.delete()
+
+    messages.success(request, f"Pauta '{titulo_excluido}' excluída com sucesso!")
+    return redirect('sindico_criar_pauta')
 
 @login_required
 def api_moradores_por_bloco(request):
@@ -2235,6 +2468,8 @@ def sindico_resultados_pauta(request, pauta_id):
     return JsonResponse({
         'pauta_titulo': pauta.titulo,
         'voto_secreto': pauta.voto_secreto,
+        'status': obter_status_pauta(pauta),
+        'quorum': calcular_quorum_pauta(pauta),
         'resultados': resultados,
         'votos_detalhados': votos_detalhados
     })
@@ -2336,7 +2571,7 @@ def morador_votar_pauta(request, pauta_id):
     now = timezone.now()
     
     # Lazy Check: Validação do prazo da pauta
-    if now < pauta.data_inicio or now > pauta.data_fim:
+    if obter_status_pauta(pauta, now) != 'ATIVA':
         return JsonResponse({'error': 'Votação fora do período permitido.'}, status=400)
         
     try:
@@ -2344,7 +2579,7 @@ def morador_votar_pauta(request, pauta_id):
             # Trava a linha da pauta para evitar condição de corrida na checagem da unidade
             pauta_locked = Pauta.objects.select_for_update().get(id=pauta.id, condominio=morador.condominio)
             now_locked = timezone.now()
-            if now_locked < pauta_locked.data_inicio or now_locked > pauta_locked.data_fim:
+            if obter_status_pauta(pauta_locked, now_locked) != 'ATIVA':
                 return JsonResponse({'error': 'Votação fora do período permitido.'}, status=400)
 
             ja_votou = Voto.objects.filter(

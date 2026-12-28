@@ -123,35 +123,261 @@
     </div>
 </div>
 
-<!-- Histórico de Votações Encerradas -->
-<div class="card shadow-sm border-0 mb-5">
-    <div class="card-body">
-        <h4 class="card-title mb-4" style="color: #334155; font-weight: 600;"><i class="bi bi-archive me-2" style="color: #94a3b8;"></i>Votações Encerradas</h4>
-        {% if pautas_encerradas %}
-            <div class="row row-cols-1 row-cols-md-2 g-4">
-            {% for pauta in pautas_encerradas %}
-                <div class="col">
-                    <div class="card h-100 shadow-sm" style="background-color: #f8fafc; border-radius: 12px; border: 1px solid #e2e8f0;">
-                        <div class="card-body d-flex flex-column">
-                            <h5 class="card-title fw-bold mb-2" style="color: #1e293b; font-size: 1.1rem;">{{ pauta.titulo }}</h5>
-                            <p class="card-text text-muted small mb-3 flex-grow-1">{{ pauta.descricao|truncatechars:100 }}</p>
-                            <div class="d-flex justify-content-between align-items-center mt-3 pt-3 border-top" style="border-color: #e2e8f0 !important;">
-                                <span class="badge" style="background-color: #e2e8f0; color: #475569; font-weight: 500; font-size: 0.75rem;"><i class="bi bi-calendar-x me-1"></i> {{ pauta.data_fim|date:"d/m/Y \à\s H:i" }}</span>
-                                <button type="button" class="btn btn-sm rounded-pill px-3" style="background-color: #e0f2fe; color: #0284c7; font-weight: 600; border: none; font-size: 0.8rem;" onclick="selecionarEcarregarGrafico({{ pauta.id }})">Ver Resultados</button>
+<!-- Gestão de Pautas por Status e Motor de Quórum -->
+<div class="container">
+    <div class="card shadow-sm border-0 mb-5">
+        <div class="card-body">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+                <h4 class="card-title mb-0" style="color: #334155; font-weight: 600;">
+                    <i class="bi bi-kanban me-2" style="color: #0284c7;"></i>Gestão de Pautas
+                </h4>
+                <ul class="nav nav-pills gap-2" id="filtrosStatusPautas" role="tablist">
+                    <li class="nav-item" role="presentation">
+                        <button type="button" class="nav-link active rounded-pill px-3 py-1 small fw-semibold" data-filter="TODAS" onclick="filtrarPautasPorStatus('TODAS', this)">
+                            Todas <span class="badge bg-light text-dark ms-1">{{ contadores_status.todas }}</span>
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button type="button" class="nav-link rounded-pill px-3 py-1 small fw-semibold" data-filter="ATIVA" onclick="filtrarPautasPorStatus('ATIVA', this)">
+                            Ativas <span class="badge bg-success-subtle text-success ms-1">{{ contadores_status.ativas }}</span>
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button type="button" class="nav-link rounded-pill px-3 py-1 small fw-semibold" data-filter="AGENDADA" onclick="filtrarPautasPorStatus('AGENDADA', this)">
+                            Agendadas <span class="badge bg-warning-subtle text-warning-emphasis ms-1">{{ contadores_status.agendadas }}</span>
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button type="button" class="nav-link rounded-pill px-3 py-1 small fw-semibold" data-filter="ENCERRADA" onclick="filtrarPautasPorStatus('ENCERRADA', this)">
+                            Encerradas <span class="badge bg-secondary-subtle text-secondary ms-1">{{ contadores_status.encerradas }}</span>
+                        </button>
+                    </li>
+                </ul>
+            </div>
+
+            {% if pautas %}
+                <div class="row row-cols-1 row-cols-md-2 g-4" id="lista-cards-pautas">
+                {% for pauta in pautas %}
+                    <div class="col pauta-card-col" data-status="{{ pauta.status_atual }}">
+                        <div class="card h-100 shadow-sm" style="background-color: #f8fafc; border-radius: 12px; border: 1px solid #e2e8f0;">
+                            <div class="card-body d-flex flex-column">
+                                <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                                    {% if pauta.status_atual == 'ATIVA' %}
+                                        <span class="badge rounded-pill bg-success"><i class="bi bi-broadcast me-1"></i>Ativa</span>
+                                    {% elif pauta.status_atual == 'AGENDADA' %}
+                                        <span class="badge rounded-pill bg-warning text-dark"><i class="bi bi-clock-history me-1"></i>Agendada</span>
+                                    {% else %}
+                                        <span class="badge rounded-pill bg-secondary"><i class="bi bi-archive me-1"></i>Encerrada</span>
+                                    {% endif %}
+
+                                    {% if pauta.voto_secreto %}
+                                        <span class="badge rounded-pill bg-warning-subtle text-warning-emphasis border border-warning-subtle"><i class="bi bi-shield-lock me-1"></i>Secreta</span>
+                                    {% else %}
+                                        <span class="badge rounded-pill bg-info-subtle text-info-emphasis border border-info-subtle"><i class="bi bi-eye me-1"></i>Aberta</span>
+                                    {% endif %}
+
+                                    {% if pauta.abrangencia == 'GERAL' %}
+                                        <span class="badge rounded-pill bg-light text-dark border"><i class="bi bi-building me-1"></i>Geral</span>
+                                    {% elif pauta.abrangencia == 'BLOCO' %}
+                                        <span class="badge rounded-pill bg-light text-dark border"><i class="bi bi-layers me-1"></i>Bloco {{ pauta.bloco_alvo }}</span>
+                                    {% else %}
+                                        <span class="badge rounded-pill bg-light text-dark border"><i class="bi bi-person-check me-1"></i>Seleção Manual</span>
+                                    {% endif %}
+                                </div>
+
+                                <h5 class="card-title fw-bold mb-1" style="color: #1e293b; font-size: 1.08rem;">{{ pauta.titulo }}</h5>
+                                <p class="card-text text-muted small mb-3 flex-grow-1">{{ pauta.descricao|truncatechars:120 }}</p>
+
+                                <div class="small text-muted mb-3">
+                                    <div><i class="bi bi-calendar-event me-1"></i><strong>Início:</strong> {{ pauta.data_inicio|date:"d/m/Y \à\s H:i" }}</div>
+                                    <div><i class="bi bi-calendar-check me-1"></i><strong>Fim:</strong> {{ pauta.data_fim|date:"d/m/Y \à\s H:i" }}</div>
+                                </div>
+
+                                <!-- Barra de Progresso do Quórum -->
+                                <div class="mb-3 p-2 rounded-3 bg-white border">
+                                    <div class="d-flex justify-content-between align-items-center small mb-1">
+                                        <span class="fw-semibold text-secondary"><i class="bi bi-people me-1"></i>Quórum</span>
+                                        <span class="fw-bold text-primary">{{ pauta.quorum.total_votantes }} de {{ pauta.quorum.total_elegiveis }} unidades — {{ pauta.quorum.percentual|floatformat:1 }}%</span>
+                                    </div>
+                                    <div class="progress" style="height: 8px; border-radius: 999px;" role="progressbar" aria-valuenow="{{ pauta.quorum.percentual_barra|floatformat:0 }}" aria-valuemin="0" aria-valuemax="100">
+                                        <div class="progress-bar {% if pauta.status_atual == 'ENCERRADA' %}bg-secondary{% else %}bg-primary{% endif %}" style="width: {{ pauta.quorum.percentual_barra|floatformat:0 }}%;"></div>
+                                    </div>
+                                </div>
+
+                                <!-- Ações Contextuais -->
+                                <div class="d-flex flex-wrap gap-2 mt-auto pt-3 border-top" style="border-color: #e2e8f0 !important;">
+                                    <button type="button" class="btn btn-sm rounded-pill px-3" style="background-color: #e0f2fe; color: #0284c7; font-weight: 600; border: none; font-size: 0.8rem;" onclick="selecionarEcarregarGrafico({{ pauta.id }})">
+                                        <i class="bi bi-pie-chart me-1"></i>Ver Resultados
+                                    </button>
+
+                                    {% if pauta.status_atual == 'ATIVA' %}
+                                        <form method="POST" action="{% url 'sindico_encerrar_pauta' pauta.id %}" class="d-inline" onsubmit="return confirm('Tem certeza que deseja encerrar esta pauta imediatamente? Nenhum novo voto poderá ser registrado.');">
+                                            {% csrf_token %}
+                                            <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-3 fw-semibold" style="font-size: 0.8rem;">
+                                                <i class="bi bi-stop-circle me-1"></i>Encerrar agora
+                                            </button>
+                                        </form>
+                                    {% endif %}
+
+                                    {% if pauta.status_atual == 'ATIVA' or pauta.status_atual == 'AGENDADA' %}
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold"
+                                                style="font-size: 0.8rem;"
+                                                data-prorrogar-url="{% url 'sindico_prorrogar_pauta' pauta.id %}"
+                                                data-pauta-titulo="{{ pauta.titulo }}"
+                                                data-data-inicio="{{ pauta.data_inicio_local }}"
+                                                data-data-fim="{{ pauta.data_fim_local }}"
+                                                onclick="abrirModalProrrogar(this)">
+                                            <i class="bi bi-calendar-plus me-1"></i>Prorrogar prazo
+                                        </button>
+                                    {% endif %}
+
+                                    {% if pauta.pode_editar_excluir %}
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline-secondary rounded-pill px-3 fw-semibold"
+                                                style="font-size: 0.8rem;"
+                                                onclick="abrirModalEditar({{ pauta.id }})">
+                                            <i class="bi bi-pencil me-1"></i>Editar
+                                        </button>
+                                        <form method="POST" action="{% url 'sindico_excluir_pauta' pauta.id %}" class="d-inline" onsubmit="return confirm('Tem certeza que deseja excluir esta pauta permanentemente?');">
+                                            {% csrf_token %}
+                                            <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-3 fw-semibold" style="font-size: 0.8rem;">
+                                                <i class="bi bi-trash me-1"></i>Excluir
+                                            </button>
+                                        </form>
+                                    {% endif %}
+                                </div>
                             </div>
                         </div>
                     </div>
+                {% endfor %}
                 </div>
-            {% endfor %}
-            </div>
-        {% else %}
-            <div class="alert text-center border-0 p-4" style="background-color: #f8fafc; color: #64748b; border-radius: 12px; border: 1px dashed #cbd5e1 !important;">
-                <i class="bi bi-inbox fs-3 d-block mb-2" style="color: #cbd5e1;"></i>
-                Nenhuma votação encerrada encontrada neste condomínio.
-            </div>
-        {% endif %}
+                <div id="msg-filtro-vazio" class="alert text-center border-0 p-4 mt-3" style="display: none; background-color: #f8fafc; color: #64748b; border-radius: 12px; border: 1px dashed #cbd5e1 !important;">
+                    <i class="bi bi-inbox fs-3 d-block mb-2" style="color: #cbd5e1;"></i>
+                    Nenhuma pauta encontrada nesta categoria.
+                </div>
+            {% else %}
+                <div class="alert text-center border-0 p-4" style="background-color: #f8fafc; color: #64748b; border-radius: 12px; border: 1px dashed #cbd5e1 !important;">
+                    <i class="bi bi-inbox fs-3 d-block mb-2" style="color: #cbd5e1;"></i>
+                    Nenhuma pauta criada neste condomínio até o momento.
+                </div>
+            {% endif %}
+        </div>
     </div>
 </div>
+
+<!-- Modal: Prorrogar Prazo da Pauta -->
+<div class="modal fade" id="modalProrrogarPauta" tabindex="-1" aria-labelledby="modalProrrogarLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold" id="modalProrrogarLabel"><i class="bi bi-calendar-plus me-2 text-primary"></i>Prorrogar Prazo</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <form method="POST" id="formProrrogarPauta" action="">
+                {% csrf_token %}
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">Pauta: <strong id="prorrogar-pauta-titulo" class="text-dark"></strong></p>
+                    <div class="mb-3">
+                        <label for="input_nova_data_fim" class="form-label fw-semibold">Nova Data/Hora de Encerramento</label>
+                        <input type="datetime-local" name="nova_data_fim" id="input_nova_data_fim" class="form-control" required>
+                        <div class="form-text">A nova data/hora deve ser posterior ao horário atual e à data de início da pauta.</div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary rounded-pill px-3" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary rounded-pill px-4">Salvar Novo Prazo</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Editar Pauta (somente com 0 votos) -->
+<div class="modal fade" id="modalEditarPauta" tabindex="-1" aria-labelledby="modalEditarPautaLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold" id="modalEditarPautaLabel"><i class="bi bi-pencil-square me-2 text-primary"></i>Editar Pauta</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <form method="POST" id="formEditarPauta" action="">
+                {% csrf_token %}
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label" for="edit_titulo">Título da Pauta</label>
+                        <input type="text" name="titulo" id="edit_titulo" class="form-control" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="edit_descricao">Descrição</label>
+                        <textarea name="descricao" id="edit_descricao" class="form-control" rows="3" required></textarea>
+                    </div>
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label" for="edit_data_inicio">Data/Hora Início</label>
+                            <input type="datetime-local" name="data_inicio" id="edit_data_inicio" class="form-control" required>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label" for="edit_data_fim">Data/Hora Fim</label>
+                            <input type="datetime-local" name="data_fim" id="edit_data_fim" class="form-control" required>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label" for="edit_abrangencia">Abrangência da Votação</label>
+                        <select name="abrangencia" id="edit_abrangencia" class="form-select">
+                            <option value="GERAL">Todos os Moradores</option>
+                            <option value="BLOCO">Por Bloco</option>
+                            <option value="MANUAL">Seleção Manual</option>
+                        </select>
+                    </div>
+
+                    <div id="edit_container_bloco" class="mb-3" style="display: none;">
+                        <label class="form-label" for="edit_bloco_alvo">Selecione o Bloco</label>
+                        <select name="bloco_alvo" id="edit_bloco_alvo" class="form-select">
+                            <option value="">-- Selecione o Bloco --</option>
+                            {% for bloco in blocos_disponiveis %}
+                                <option value="{{ bloco }}">Bloco {{ bloco }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div id="edit_container_manual" class="mb-3" style="display: none;">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label class="form-label mb-0">Selecione os Moradores (Votos Autorizados)</label>
+                            <span class="badge bg-primary-subtle text-primary" id="edit_contador_selecionados">0 selecionado(s)</span>
+                        </div>
+                        <select id="edit_filtro_bloco_ajax" class="form-select mb-2">
+                            <option value="">-- Selecione o Bloco para carregar/alterar moradores --</option>
+                            {% for bloco in blocos_disponiveis %}
+                                <option value="{{ bloco }}">Bloco {{ bloco }}</option>
+                            {% endfor %}
+                        </select>
+                        <input type="text" id="edit_filtro_moradores_manual" class="form-control mb-2" placeholder="Buscar morador carregado..." style="display: none;">
+                        <div class="card p-2" id="edit_lista_moradores_ajax" style="max-height: 180px; overflow-y: auto;">
+                            <span class="text-muted small text-center d-block mt-2" id="edit_msg_empty_ajax">Selecione um bloco acima.</span>
+                        </div>
+                    </div>
+
+                    <h6 class="mt-3">Opções de Voto</h6>
+                    <div id="edit-opcoes-container"></div>
+                    <button type="button" class="btn btn-outline-secondary btn-sm mb-3" onclick="addOpcaoEditar('')">+ Adicionar Opção</button>
+
+                    <div class="form-check form-switch mt-2">
+                        <input class="form-check-input" type="checkbox" id="edit_voto_secreto" name="voto_secreto">
+                        <label class="form-check-label" for="edit_voto_secreto">Votação Secreta (ocultar identidade dos eleitores)</label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary rounded-pill px-3" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary rounded-pill px-4">Salvar Alterações</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+{{ pautas_edit_data|json_script:"pautas-edit-data" }}
 
 <!-- Importação do Chart.js -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -483,7 +709,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const bloco = this.value;
             
             // Oculta todos os blocos no DOM
-            document.querySelectorAll('.grupo-bloco').forEach(el => el.style.display = 'none');
+            document.querySelectorAll('#lista_moradores_ajax .grupo-bloco').forEach(el => el.style.display = 'none');
             
             if(!bloco) {
                 filtroMoradores.style.display = 'none';
@@ -495,7 +721,7 @@ document.addEventListener('DOMContentLoaded', function() {
             
             filtroMoradores.style.display = 'block';
             filtroMoradores.value = ''; // Limpa filtro ao trocar
-            document.querySelectorAll('.morador-item').forEach(el => el.style.display = 'block'); // Reseta visualização
+            document.querySelectorAll('#lista_moradores_ajax .morador-item').forEach(el => el.style.display = 'block'); // Reseta visualização
             
             document.getElementById('msg_empty_ajax').style.display = 'none';
             
@@ -556,6 +782,317 @@ document.addEventListener('DOMContentLoaded', function() {
                 });
         });
     }
+
+    // Controles do Modal de Edição de Pauta
+    const editSelectAbrangencia = document.getElementById('edit_abrangencia');
+    if (editSelectAbrangencia) {
+        editSelectAbrangencia.addEventListener('change', alternarCamposEditar);
+    }
+
+    const editFiltroMoradores = document.getElementById('edit_filtro_moradores_manual');
+    if (editFiltroMoradores) {
+        editFiltroMoradores.addEventListener('input', function() {
+            const termo = this.value.toLowerCase();
+            document.querySelectorAll('#edit_lista_moradores_ajax .edit-morador-item').forEach(function(item) {
+                const texto = (item.textContent || item.innerText || '').toLowerCase();
+                item.style.display = texto.indexOf(termo) > -1 ? 'block' : 'none';
+            });
+        });
+    }
+
+    const editSelectBlocoAjax = document.getElementById('edit_filtro_bloco_ajax');
+    if (editSelectBlocoAjax) {
+        editSelectBlocoAjax.addEventListener('change', function() {
+            const bloco = this.value;
+            exibirOuCarregarBlocoEdicao(bloco, new Set(), true);
+        });
+    }
 });
+
+// Filtro de abas por status
+function filtrarPautasPorStatus(status, btnEl) {
+    document.querySelectorAll('#filtrosStatusPautas .nav-link').forEach(b => b.classList.remove('active'));
+    if (btnEl) btnEl.classList.add('active');
+
+    let visiveis = 0;
+    document.querySelectorAll('#lista-cards-pautas .pauta-card-col').forEach(col => {
+        const cardStatus = col.getAttribute('data-status');
+        const mostrar = (status === 'TODAS' || cardStatus === status);
+        col.style.display = mostrar ? '' : 'none';
+        if (mostrar) visiveis += 1;
+    });
+
+    const msgVazio = document.getElementById('msg-filtro-vazio');
+    if (msgVazio) {
+        msgVazio.style.display = visiveis === 0 ? 'block' : 'none';
+    }
+}
+
+// Modal de Prorrogação
+function abrirModalProrrogar(btn) {
+    const form = document.getElementById('formProrrogarPauta');
+    const tituloEl = document.getElementById('prorrogar-pauta-titulo');
+    const inputFim = document.getElementById('input_nova_data_fim');
+    if (!form || !inputFim) return;
+
+    form.action = btn.getAttribute('data-prorrogar-url') || '';
+    if (tituloEl) tituloEl.textContent = btn.getAttribute('data-pauta-titulo') || '';
+    inputFim.value = btn.getAttribute('data-data-fim') || '';
+    const dataInicio = btn.getAttribute('data-data-inicio');
+    if (dataInicio) {
+        inputFim.min = dataInicio;
+    }
+
+    const modalEl = document.getElementById('modalProrrogarPauta');
+    if (modalEl && window.bootstrap) {
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+}
+
+// Modal de Edição (somente pautas com 0 votos)
+const pautasEditDataEl = document.getElementById('pautas-edit-data');
+const pautasEditMap = pautasEditDataEl ? JSON.parse(pautasEditDataEl.textContent) : {};
+let editCacheBlocos = {};
+
+function atualizarContadorEditSelecionados() {
+    const badge = document.getElementById('edit_contador_selecionados');
+    if (!badge) return;
+    const total = document.querySelectorAll('#edit_lista_moradores_ajax input[name="votos_autorizados"]:checked').length;
+    badge.textContent = `${total} selecionado(s)`;
+}
+
+function alternarCamposEditar() {
+    const select = document.getElementById('edit_abrangencia');
+    const containerBloco = document.getElementById('edit_container_bloco');
+    const containerManual = document.getElementById('edit_container_manual');
+    if (!select || !containerBloco || !containerManual) return;
+
+    containerBloco.style.display = select.value === 'BLOCO' ? 'block' : 'none';
+    containerManual.style.display = select.value === 'MANUAL' ? 'block' : 'none';
+}
+
+function addOpcaoEditar(valorInicial, removivel) {
+    const container = document.getElementById('edit-opcoes-container');
+    if (!container) return;
+
+    const wrapper = document.createElement('div');
+    wrapper.className = 'input-group mb-2';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.name = 'opcoes[]';
+    input.className = 'form-control';
+    input.placeholder = 'Opção de voto';
+    input.required = true;
+    input.value = valorInicial || '';
+    wrapper.appendChild(input);
+
+    if (removivel !== false) {
+        const btn = document.createElement('button');
+        btn.className = 'btn btn-outline-danger';
+        btn.type = 'button';
+        btn.title = 'Remover esta opção';
+        const icon = document.createElement('i');
+        icon.className = 'bi bi-trash';
+        btn.appendChild(icon);
+        btn.addEventListener('click', function() {
+            if (container.querySelectorAll('input[name="opcoes[]"]').length > 2) {
+                wrapper.remove();
+            }
+        });
+        wrapper.appendChild(btn);
+    }
+
+    container.appendChild(wrapper);
+}
+
+function exibirOuCarregarBlocoEdicao(bloco, preSelecionadosSet, tornarVisivel) {
+    const listaContainer = document.getElementById('edit_lista_moradores_ajax');
+    const filtroInput = document.getElementById('edit_filtro_moradores_manual');
+    const msgEmpty = document.getElementById('edit_msg_empty_ajax');
+    if (!listaContainer) return Promise.resolve();
+
+    if (tornarVisivel) {
+        listaContainer.querySelectorAll('.edit-grupo-bloco').forEach(el => {
+            el.style.display = 'none';
+        });
+    }
+
+    if (!bloco) {
+        if (filtroInput) filtroInput.style.display = 'none';
+        if (msgEmpty && Object.keys(editCacheBlocos).length === 0) {
+            msgEmpty.style.display = 'block';
+        }
+        return Promise.resolve();
+    }
+
+    if (msgEmpty) msgEmpty.style.display = 'none';
+    if (tornarVisivel && filtroInput) {
+        filtroInput.style.display = 'block';
+        filtroInput.value = '';
+    }
+
+    if (editCacheBlocos[bloco]) {
+        if (tornarVisivel) {
+            editCacheBlocos[bloco].style.display = 'block';
+            editCacheBlocos[bloco].querySelectorAll('.edit-morador-item').forEach(el => {
+                el.style.display = 'block';
+            });
+        }
+        return Promise.resolve();
+    }
+
+    const loadingId = `edit_loading_${bloco.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const loadingDiv = document.createElement('div');
+    loadingDiv.id = loadingId;
+    loadingDiv.className = 'text-center small text-muted my-2';
+    loadingDiv.textContent = `Carregando bloco ${bloco}...`;
+    listaContainer.appendChild(loadingDiv);
+
+    return fetch(`/sindico/api/moradores-bloco/?bloco=${encodeURIComponent(bloco)}`)
+        .then(r => r.json())
+        .then(data => {
+            document.getElementById(loadingId)?.remove();
+
+            const divBloco = document.createElement('div');
+            divBloco.className = 'edit-grupo-bloco';
+            divBloco.setAttribute('data-bloco', bloco);
+            divBloco.style.display = tornarVisivel ? 'block' : 'none';
+
+            if (!data.moradores || data.moradores.length === 0) {
+                const emptySpan = document.createElement('span');
+                emptySpan.className = 'text-muted small';
+                emptySpan.textContent = 'Nenhum morador apto encontrado.';
+                divBloco.appendChild(emptySpan);
+            } else {
+                data.moradores.forEach(m => {
+                    const itemDiv = document.createElement('div');
+                    itemDiv.className = 'form-check edit-morador-item';
+
+                    const checkbox = document.createElement('input');
+                    checkbox.className = 'form-check-input';
+                    checkbox.type = 'checkbox';
+                    checkbox.name = 'votos_autorizados';
+                    checkbox.value = String(m.id);
+                    checkbox.id = `edit_morador_${m.id}`;
+                    if (preSelecionadosSet && preSelecionadosSet.has(m.id)) {
+                        checkbox.checked = true;
+                    }
+                    checkbox.addEventListener('change', atualizarContadorEditSelecionados);
+
+                    const label = document.createElement('label');
+                    label.className = 'form-check-label';
+                    label.htmlFor = `edit_morador_${m.id}`;
+                    label.textContent = `${m.nome} (Apto ${m.apartamento} Bloco ${bloco})`;
+
+                    itemDiv.appendChild(checkbox);
+                    itemDiv.appendChild(label);
+                    divBloco.appendChild(itemDiv);
+                });
+            }
+
+            editCacheBlocos[bloco] = divBloco;
+            listaContainer.appendChild(divBloco);
+            atualizarContadorEditSelecionados();
+        })
+        .catch(() => {
+            document.getElementById(loadingId)?.remove();
+        });
+}
+
+function abrirModalEditar(pautaId) {
+    const dados = pautasEditMap[String(pautaId)];
+    if (!dados) {
+        alert('Esta pauta não pode mais ser editada pois já possui votos registrados.');
+        return;
+    }
+
+    const form = document.getElementById('formEditarPauta');
+    form.action = dados.edit_url;
+    document.getElementById('edit_titulo').value = dados.titulo || '';
+    document.getElementById('edit_descricao').value = dados.descricao || '';
+    document.getElementById('edit_data_inicio').value = dados.data_inicio || '';
+    document.getElementById('edit_data_fim').value = dados.data_fim || '';
+    document.getElementById('edit_voto_secreto').checked = Boolean(dados.voto_secreto);
+    document.getElementById('edit_abrangencia').value = dados.abrangencia || 'GERAL';
+    document.getElementById('edit_bloco_alvo').value = dados.bloco_alvo || '';
+
+    // Preenche opções de voto
+    const opcoesContainer = document.getElementById('edit-opcoes-container');
+    opcoesContainer.textContent = '';
+    const opcoes = (dados.opcoes && dados.opcoes.length >= 2) ? dados.opcoes : ['', ''];
+    opcoes.forEach((texto, idx) => {
+        addOpcaoEditar(texto, idx >= 2);
+    });
+
+    // Reseta área de seleção manual e pré-carrega blocos + votantes atuais
+    editCacheBlocos = {};
+    const listaManual = document.getElementById('edit_lista_moradores_ajax');
+    listaManual.textContent = '';
+    const msgEmpty = document.createElement('span');
+    msgEmpty.className = 'text-muted small text-center d-block mt-2';
+    msgEmpty.id = 'edit_msg_empty_ajax';
+    msgEmpty.textContent = 'Selecione um bloco acima.';
+    listaManual.appendChild(msgEmpty);
+
+    const selectBloco = document.getElementById('edit_filtro_bloco_ajax');
+    const filtroInput = document.getElementById('edit_filtro_moradores_manual');
+    if (selectBloco) selectBloco.value = '';
+    if (filtroInput) {
+        filtroInput.value = '';
+        filtroInput.style.display = 'none';
+    }
+
+    alternarCamposEditar();
+
+    if (dados.abrangencia === 'MANUAL') {
+        const preSelecionadosSet = new Set((dados.votos_autorizados_ids || []).map(Number));
+        const blocosPre = dados.votos_autorizados_blocos || [];
+
+        // Caso haja moradores autorizados sem bloco preenchido, mantém checkboxes preservados
+        if (dados.votos_autorizados_sem_bloco && dados.votos_autorizados_sem_bloco.length > 0) {
+            msgEmpty.style.display = 'none';
+            const divSemBloco = document.createElement('div');
+            divSemBloco.className = 'edit-grupo-sem-bloco mb-2 pb-2 border-bottom';
+            dados.votos_autorizados_sem_bloco.forEach(m => {
+                const itemDiv = document.createElement('div');
+                itemDiv.className = 'form-check edit-morador-item';
+
+                const checkbox = document.createElement('input');
+                checkbox.className = 'form-check-input';
+                checkbox.type = 'checkbox';
+                checkbox.name = 'votos_autorizados';
+                checkbox.value = String(m.id);
+                checkbox.id = `edit_morador_${m.id}`;
+                checkbox.checked = preSelecionadosSet.has(Number(m.id));
+                checkbox.addEventListener('change', atualizarContadorEditSelecionados);
+
+                const label = document.createElement('label');
+                label.className = 'form-check-label';
+                label.htmlFor = `edit_morador_${m.id}`;
+                label.textContent = `${m.nome} (Apto ${m.apartamento})`;
+
+                itemDiv.appendChild(checkbox);
+                itemDiv.appendChild(label);
+                divSemBloco.appendChild(itemDiv);
+            });
+            listaManual.appendChild(divSemBloco);
+        }
+
+        if (blocosPre.length > 0) {
+            if (selectBloco) selectBloco.value = blocosPre[0];
+            blocosPre.forEach((bloco, idx) => {
+                exibirOuCarregarBlocoEdicao(bloco, preSelecionadosSet, idx === 0);
+            });
+        }
+    }
+
+    atualizarContadorEditSelecionados();
+
+    const modalEl = document.getElementById('modalEditarPauta');
+    if (modalEl && window.bootstrap) {
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+}
 </script>
 {% endblock %}

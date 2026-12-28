@@ -16,7 +16,9 @@ from django.db import close_old_connections, connection, transaction
 
 from django.db.models import F
 
-from .models import AreaComum, Condominio, PushSubscription, Reserva
+from django.utils import timezone
+
+from .models import AreaComum, Condominio, Morador, PushSubscription, Reserva
 
 def _is_subscription_gone(ex):
 
@@ -408,6 +410,75 @@ def morador_elegivel_pauta(morador, pauta):
         ).exists()
 
     return False
+
+
+PAUTA_STATUS_LABELS = {
+    'AGENDADA': 'Agendada',
+    'ATIVA': 'Ativa',
+    'ENCERRADA': 'Encerrada',
+}
+
+
+def obter_status_pauta(pauta, agora=None):
+    """
+    Retorna o status real da pauta ('AGENDADA', 'ATIVA' ou 'ENCERRADA')
+    com base em data_inicio, data_fim e timezone.now().
+    """
+    agora = agora or timezone.now()
+    if agora < pauta.data_inicio:
+        return 'AGENDADA'
+    if agora >= pauta.data_fim:
+        return 'ENCERRADA'
+    return 'ATIVA'
+
+
+def calcular_quorum_pauta(pauta):
+    """
+    Calcula o quórum por unidade física distinta (bloco, apartamento) normalizada
+    para a pauta, considerando apenas moradores APROVADO do mesmo condomínio
+    e respeitando a abrangência (GERAL, BLOCO ou MANUAL).
+    """
+    qs = Morador.objects.filter(
+        condominio_id=pauta.condominio_id,
+        status_aprovacao='APROVADO',
+    )
+
+    abrangencia = getattr(pauta, 'abrangencia', 'GERAL')
+    if abrangencia == 'GERAL':
+        moradores_elegiveis = qs
+    elif abrangencia == 'BLOCO':
+        bloco_alvo = (pauta.bloco_alvo or '').strip()
+        if not bloco_alvo:
+            moradores_elegiveis = qs.none()
+        else:
+            moradores_elegiveis = qs.filter(bloco__iexact=bloco_alvo)
+    elif abrangencia == 'MANUAL':
+        autorizados_ids = pauta.votos_autorizados.filter(
+            condominio_id=pauta.condominio_id,
+        ).values_list('id', flat=True)
+        moradores_elegiveis = qs.filter(id__in=autorizados_ids)
+    else:
+        moradores_elegiveis = qs.none()
+
+    unidades_elegiveis = {
+        ((bloco or '').strip().upper(), (apartamento or '').strip().upper())
+        for bloco, apartamento in moradores_elegiveis.values_list('bloco', 'apartamento')
+        if (apartamento or '').strip()
+    }
+    total_elegiveis = len(unidades_elegiveis)
+    total_votantes = pauta.votos.count()
+
+    if total_elegiveis > 0:
+        percentual = round((total_votantes / total_elegiveis) * 100.0, 1)
+    else:
+        percentual = 0.0
+
+    return {
+        'total_elegiveis': total_elegiveis,
+        'total_votantes': total_votantes,
+        'percentual': percentual,
+        'percentual_barra': min(percentual, 100.0),
+    }
 
 
 def criar_reserva_area_comum(
