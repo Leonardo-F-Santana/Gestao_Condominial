@@ -4,6 +4,8 @@
 *.pem
 vapid.txt
 Vaipd\ key.txt
+Vaipd.txt
+Vaipd.key.txt
 gen_vapid.py
 
 # --- Dados de Usuários e LGPD ---

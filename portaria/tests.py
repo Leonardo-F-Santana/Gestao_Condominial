@@ -68,7 +68,9 @@ class KSTech_Testes_Blindagem(TestCase):
 
 from unittest.mock import patch
 
-from .models import Morador, PushSubscription, Solicitacao
+from django.test import override_settings
+
+from .models import Condominio, Morador, PushSubscription, Solicitacao
 
 from .utils import disparar_push_individual
 
@@ -76,7 +78,16 @@ class WebPushAutomatedTests(TestCase):
 
     def setUp(self):
 
-        self.user = User.objects.create_user(username='morador_teste', password='123')
+        self.cond_a = Condominio.objects.create(nome='Condomínio Push A', endereco='Rua A, 1')
+
+        self.cond_b = Condominio.objects.create(nome='Condomínio Push B', endereco='Rua B, 2')
+
+        self.user = User.objects.create_user(
+            username='morador_teste',
+            password='123',
+            receber_push=True,
+        )
+        self.user.condominios.add(self.cond_a)
 
         self.inscricao = PushSubscription.objects.create(
 
@@ -90,11 +101,28 @@ class WebPushAutomatedTests(TestCase):
 
         )
 
+        self.user_cond_b = User.objects.create_user(
+            username='morador_outro_condo',
+            password='123',
+            receber_push=True,
+        )
+        self.user_cond_b.condominios.add(self.cond_b)
+
+        self.inscricao_b = PushSubscription.objects.create(
+            usuario=self.user_cond_b,
+            endpoint='https://fcm.googleapis.com/fcm/send/fake-endpoint-b',
+            p256dh='fake_key_b',
+            auth='fake_auth_b',
+        )
+
+    @override_settings(
+        WEBPUSH_ASYNC=False,
+        VAPID_PRIVATE_KEY='fake_vapid_private_key_for_test',
+        VAPID_ADMIN_EMAIL='mailto:teste@kstech.com',
+    )
     @patch('pywebpush.webpush')
 
     def test_disparo_push_isolado(self, mock_webpush):
-
-        pass
 
         disparar_push_individual(
 
@@ -104,8 +132,19 @@ class WebPushAutomatedTests(TestCase):
 
             mensagem="Isso é automatizado", 
 
-            link="/morador/"
+            link="/morador/",
 
+            condominio=self.cond_a,
+
+        )
+
+        # Tentativa de disparo cross-tenant para usuário do Condomínio B deve ser bloqueada
+        disparar_push_individual(
+            self.user_cond_b,
+            titulo="Teste Isolamento",
+            mensagem="Não deve vazar para outro condomínio",
+            link="/morador/",
+            condominio=self.cond_a,
         )
 
         self.assertEqual(mock_webpush.call_count, 1)

@@ -2,7 +2,9 @@ import json
 
 import threading
 
-from pywebpush import webpush, WebPushException
+import pywebpush
+
+from pywebpush import WebPushException
 
 from django.conf import settings
 
@@ -10,7 +12,11 @@ from django.core.exceptions import ObjectDoesNotExist
 
 from django.core.signing import BadSignature, Signer, b64_decode, b64_encode
 
-from .models import Condominio, PushSubscription
+from django.db import close_old_connections, connection, transaction
+
+from django.db.models import F
+
+from .models import AreaComum, Condominio, PushSubscription, Reserva
 
 def _is_subscription_gone(ex):
 
@@ -30,9 +36,7 @@ def _is_subscription_gone(ex):
 
     return False
 
-def _enviar_push_thread(usuario_id, payload, inscricao_ids):
-
-    pass
+def _enviar_push_thread(usuario_id, payload, inscricao_ids, em_thread=False):
 
     from django.contrib.auth import get_user_model
 
@@ -40,89 +44,125 @@ def _enviar_push_thread(usuario_id, payload, inscricao_ids):
 
     try:
 
-        usuario = User.objects.get(id=usuario_id)
+        try:
 
-    except User.DoesNotExist:
+            usuario = User.objects.get(id=usuario_id)
 
-        return
+        except User.DoesNotExist:
 
-    inscricoes = PushSubscription.objects.filter(id__in=inscricao_ids)
+            return
 
-    ids_para_deletar = []
+        inscricoes = PushSubscription.objects.filter(id__in=inscricao_ids)
 
-    sucessos = 0
+        ids_para_deletar = []
 
-    for inscricao in inscricoes:
+        sucessos = 0
+
+        for inscricao in inscricoes:
+
+            try:
+
+                pywebpush.webpush(
+
+                    subscription_info={
+
+                        "endpoint": inscricao.endpoint,
+
+                        "keys": {
+
+                            "p256dh": inscricao.p256dh,
+
+                            "auth": inscricao.auth
+
+                        }
+
+                    },
+
+                    data=payload,
+
+                    vapid_private_key=settings.VAPID_PRIVATE_KEY,
+
+                    vapid_claims={"sub": settings.VAPID_ADMIN_EMAIL},
+
+                    timeout=5
+
+                )
+
+                sucessos += 1
+
+                print(f"  [+] PUSH OK -> {usuario.username} (endpoint ...{inscricao.endpoint[-30:]})")
+
+            except WebPushException as ex:
+
+                if _is_subscription_gone(ex):
+
+                    ids_para_deletar.append(inscricao.id)
+
+                    print(f"  [x] EXPIRADA -> removendo inscrição de {usuario.username}")
+
+                else:
+
+                    print(f"  [-] ERRO PUSH -> {usuario.username}: {repr(ex)}")
+
+            except Exception as ex:
+
+                error_name = type(ex).__name__
+
+                if 'Timeout' in error_name or 'ConnectionError' in error_name:
+
+                    ids_para_deletar.append(inscricao.id)
+
+                    print(f"  [x] TIMEOUT/CONEXAO -> removendo inscrição de {usuario.username}")
+
+                else:
+
+                    print(f"  [-] ERRO GENÉRICO -> {usuario.username}: {repr(ex)}")
+
+        if ids_para_deletar:
+
+            deletados = PushSubscription.objects.filter(id__in=ids_para_deletar).delete()[0]
+
+            print(f"  [🧹] Limpeza: {deletados} inscrições expiradas removidas para {usuario.username}")
+
+        print(f"  [📊] Push finalizado: {sucessos} sucesso(s), {len(ids_para_deletar)} removida(s)")
+
+    finally:
+
+        if em_thread:
+
+            close_old_connections()
+
+
+def _usuario_pertence_condominio(usuario, condominio):
+
+    if not usuario or not condominio:
+
+        return False
+
+    condominio_id = condominio.id if hasattr(condominio, 'id') else condominio
+
+    if usuario.condominios.filter(id=condominio_id).exists():
+
+        return True
+
+    for perfil_attr in ('morador', 'sindico', 'porteiro_perfil', 'zelador_perfil'):
 
         try:
 
-            webpush(
+            perfil = getattr(usuario, perfil_attr, None)
 
-                subscription_info={
+        except (ObjectDoesNotExist, AttributeError):
 
-                    "endpoint": inscricao.endpoint,
+            perfil = None
 
-                    "keys": {
+        if perfil and getattr(perfil, 'condominio_id', None) == condominio_id:
 
-                        "p256dh": inscricao.p256dh,
+            return True
 
-                        "auth": inscricao.auth
+    return False
 
-                    }
 
-                },
-
-                data=payload,
-
-                vapid_private_key=settings.VAPID_PRIVATE_KEY,
-
-                vapid_claims={"sub": settings.VAPID_ADMIN_EMAIL},
-
-                timeout=5                                  
-
-            )
-
-            sucessos += 1
-
-            print(f"  [+] PUSH OK -> {usuario.username} (endpoint ...{inscricao.endpoint[-30:]})")
-
-        except WebPushException as ex:
-
-            if _is_subscription_gone(ex):
-
-                ids_para_deletar.append(inscricao.id)
-
-                print(f"  [x] EXPIRADA -> removendo inscrição de {usuario.username}")
-
-            else:
-
-                print(f"  [-] ERRO PUSH -> {usuario.username}: {repr(ex)}")
-
-        except Exception as ex:
-
-            error_name = type(ex).__name__
-
-            if 'Timeout' in error_name or 'ConnectionError' in error_name:
-
-                ids_para_deletar.append(inscricao.id)
-
-                print(f"  [x] TIMEOUT/CONEXAO -> removendo inscrição de {usuario.username}")
-
-            else:
-
-                print(f"  [-] ERRO GENÉRICO -> {usuario.username}: {repr(ex)}")
-
-    if ids_para_deletar:
-
-        deletados = PushSubscription.objects.filter(id__in=ids_para_deletar).delete()[0]
-
-        print(f"  [🧹] Limpeza: {deletados} inscrições expiradas removidas para {usuario.username}")
-
-    print(f"  [📊] Push finalizado: {sucessos} sucesso(s), {len(ids_para_deletar)} removida(s)")
-
-def enviar_push_notification(usuario, title, body, icon='/static/img/icon-192.png', url='/'):
-
-    pass
+def enviar_push_notification(usuario, title, body, icon='/static/img/icon-192.png', url='/', condominio=None):
 
     vapid_private_key = getattr(settings, 'VAPID_PRIVATE_KEY', None)
 
@@ -132,7 +172,11 @@ def enviar_push_notification(usuario, title, body, icon='/static/img/icon-192.pn
 
         return
 
-    if not getattr(usuario, 'receber_push', False):
+    if not usuario or not getattr(usuario, 'receber_push', False):
+
+        return
+
+    if condominio is not None and not _usuario_pertence_condominio(usuario, condominio):
 
         return
 
@@ -154,23 +198,40 @@ def enviar_push_notification(usuario, title, body, icon='/static/img/icon-192.pn
 
         return
 
-    t = threading.Thread(
+    if getattr(settings, 'WEBPUSH_ASYNC', True):
 
-        target=_enviar_push_thread,
+        t = threading.Thread(
 
-        args=(usuario.id, payload, inscricao_ids),
+            target=_enviar_push_thread,
 
-        daemon=True
+            args=(usuario.id, payload, inscricao_ids, True),
 
-    )
+            daemon=True
 
-    t.start()
+        )
 
-def disparar_push_individual(usuario, titulo, mensagem, link):
+        t.start()
 
-    pass
+    else:
+
+        _enviar_push_thread(usuario.id, payload, inscricao_ids, em_thread=False)
+
+
+def disparar_push_individual(usuario, titulo, mensagem, link, condominio=None):
+
+    vapid_private_key = getattr(settings, 'VAPID_PRIVATE_KEY', None)
+
+    vapid_admin_email = getattr(settings, 'VAPID_ADMIN_EMAIL', None)
+
+    if not vapid_private_key or not vapid_admin_email:
+
+        return
 
     if not usuario or not getattr(usuario, 'receber_push', False):
+
+        return
+
+    if condominio is not None and not _usuario_pertence_condominio(usuario, condominio):
 
         return
 
@@ -196,19 +257,27 @@ def disparar_push_individual(usuario, titulo, mensagem, link):
 
     })
 
-    t = threading.Thread(
+    if getattr(settings, 'WEBPUSH_ASYNC', True):
 
-        target=_enviar_push_thread,
+        t = threading.Thread(
 
-        args=(usuario.id, payload, inscricao_ids),
+            target=_enviar_push_thread,
 
-        daemon=True
+            args=(usuario.id, payload, inscricao_ids, True),
 
-    )
+            daemon=True
 
-    t.start()
+        )
 
-    print("  Thread de push disparada em background.")
+        t.start()
+
+        print("  Thread de push disparada em background.")
+
+    else:
+
+        _enviar_push_thread(usuario.id, payload, inscricao_ids, em_thread=False)
+
+        print("  Push executado de forma síncrona.")
 
     print("==========================================\n")
 
@@ -339,3 +408,55 @@ def morador_elegivel_pauta(morador, pauta):
         ).exists()
 
     return False
+
+
+def criar_reserva_area_comum(
+    *,
+    area_id,
+    morador,
+    data,
+    horario_inicio=None,
+    horario_fim=None,
+    observacoes='',
+    lista_convidados='',
+):
+    """
+    Cria uma reserva de área comum de forma atômica e livre de race condition
+    serializando pela linha pai AreaComum (compatível com PostgreSQL e SQLite).
+    Reservas com status CANCELADA ou RECUSADA não bloqueiam a data.
+    Retorna (reserva, True) se criada ou (None, False) em caso de conflito.
+    """
+    with transaction.atomic():
+        if connection.vendor == 'sqlite':
+            AreaComum.objects.filter(
+                id=area_id,
+                condominio_id=morador.condominio_id,
+                ativo=True,
+            ).update(id=F('id'))
+
+        area_locked = AreaComum.objects.select_for_update().get(
+            id=area_id,
+            condominio_id=morador.condominio_id,
+            ativo=True,
+        )
+
+        conflito = Reserva.objects.filter(
+            area=area_locked,
+            data=data,
+            status__in=['PENDENTE', 'APROVADA'],
+        ).exists()
+
+        if conflito:
+            return None, False
+
+        reserva = Reserva.objects.create(
+            area=area_locked,
+            morador=morador,
+            data=data,
+            horario_inicio=horario_inicio or area_locked.horario_abertura,
+            horario_fim=horario_fim or area_locked.horario_fechamento,
+            observacoes=observacoes,
+            lista_convidados=lista_convidados,
+            status='PENDENTE',
+        )
+        return reserva, True

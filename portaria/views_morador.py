@@ -21,7 +21,11 @@ from .models import (
 
 from django.core.exceptions import ValidationError
 
-from .utils import resolver_condominio_ativo, gerar_token_convite_reserva
+from .utils import (
+    criar_reserva_area_comum,
+    gerar_token_convite_reserva,
+    resolver_condominio_ativo,
+)
 
 from .validators import validar_upload_documento, validar_upload_imagem
 
@@ -141,7 +145,9 @@ def notificar_sindicos_do_condominio(condominio, tipo, titulo, mensagem, link):
 
             mensagem=mensagem,
 
-            link=link
+            link=link,
+
+            condominio=condominio,
 
         )
 
@@ -675,68 +681,50 @@ def fazer_reserva(request, area_id):
         lista_convidados = request.POST.get('lista_convidados', '')
 
         if data:
-            with transaction.atomic():
-                
-                # Regra de Segurança: Trava temporal para lista de convidados
-                try:
-                    data_obj = datetime.strptime(data, "%Y-%m-%d").date()
-                    if data_obj <= timezone.now().date() and lista_convidados:
-                        messages.error(request, "Não é possível adicionar convidados para eventos de hoje ou do passado.")
-                        return redirect('morador_fazer_reserva', area_id=area.id)
-                except ValueError:
-                    pass
+            try:
+                data_obj = datetime.strptime(data, "%Y-%m-%d").date()
+            except ValueError:
+                messages.error(request, 'Data inválida. Selecione uma data válida.')
+                return redirect('morador_fazer_reserva', area_id=area.id)
 
-                conflito = Reserva.objects.select_for_update().filter(
+            # Regra de Segurança: Trava temporal para lista de convidados
+            if data_obj <= timezone.now().date() and lista_convidados:
+                messages.error(request, "Não é possível adicionar convidados para eventos de hoje ou do passado.")
+                return redirect('morador_fazer_reserva', area_id=area.id)
 
-                    area=area,
+            reserva, criada = criar_reserva_area_comum(
+                area_id=area.id,
+                morador=morador,
+                data=data_obj,
+                horario_inicio=area.horario_abertura,
+                horario_fim=area.horario_fechamento,
+                observacoes=observacoes,
+                lista_convidados=lista_convidados,
+            )
 
-                    data=data,
+            if not criada:
 
-                    status__in=['PENDENTE', 'APROVADA'],
+                messages.error(request, 'Esta data já está reservada. Escolha outra data disponível.')
 
-                ).exists()
+            else:
 
-                if conflito:
+                notificar_sindicos_do_condominio(
 
-                    messages.error(request, 'Esta data já está reservada. Escolha outra data disponível.')
+                    condominio=morador.condominio,
 
-                else:
+                    tipo='reserva',
 
-                    reserva = Reserva.objects.create(
+                    titulo='Nova Reserva',
 
-                        area=area,
+                    mensagem=f'O morador {morador.nome[:20]} solicitou a reserva de {area.nome}.',
 
-                        morador=morador,
+                    link='/sindico/reservas/'
 
-                        data=data,
+                )
 
-                        horario_inicio=area.horario_abertura,
+                messages.success(request, f'Reserva de {area.nome} para {data} solicitada com sucesso!')
 
-                        horario_fim=area.horario_fechamento,
-
-                        observacoes=observacoes,
-                        
-                        lista_convidados=lista_convidados,
-
-                    )
-
-                    notificar_sindicos_do_condominio(
-
-                        condominio=morador.condominio,
-
-                        tipo='reserva',
-
-                        titulo='Nova Reserva',
-
-                        mensagem=f'O morador {morador.nome[:20]} solicitou a reserva de {area.nome}.',
-
-                        link='/sindico/reservas/'
-
-                    )
-
-                    messages.success(request, f'Reserva de {area.nome} para {data} solicitada com sucesso!')
-
-                    return redirect('morador_reservas')
+                return redirect('morador_reservas')
 
         else:
 

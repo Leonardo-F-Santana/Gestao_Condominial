@@ -38,6 +38,7 @@ from portaria.models import (
     Cobranca, Encomenda, Notificacao
 )
 from portaria.models_zelador import EstoqueZelador
+from portaria.utils import criar_reserva_area_comum
 
 User = get_user_model()
 
@@ -262,27 +263,14 @@ class ReservaDuplicadaRaceConditionTest(BaseConcurrencyTestCase):
         def fazer_reserva(morador, resultado_key):
             try:
                 barrier.wait()
-                with transaction.atomic():
-                    # Verifica se já existe reserva aprovada para mesmo horário
-                    existe = Reserva.objects.select_for_update().filter(
-                        area=area,
-                        data=data_reserva,
-                        horario_inicio='18:00',
-                        status__in=['PENDENTE', 'APROVADA']
-                    ).exists()
-
-                    if not existe:
-                        Reserva.objects.create(
-                            area=area,
-                            morador=morador,
-                            data=data_reserva,
-                            horario_inicio='18:00',
-                            horario_fim='22:00',
-                            status='PENDENTE'
-                        )
-                        resultados[resultado_key] = 'RESERVOU'
-                    else:
-                        resultados[resultado_key] = 'JA_RESERVADO'
+                _, criada = criar_reserva_area_comum(
+                    area_id=area.id,
+                    morador=morador,
+                    data=data_reserva,
+                    horario_inicio='18:00',
+                    horario_fim='22:00',
+                )
+                resultados[resultado_key] = 'RESERVOU' if criada else 'JA_RESERVADO'
             except Exception as e:
                 resultados[resultado_key] = f'ERRO: {e}'
             finally:
@@ -305,6 +293,19 @@ class ReservaDuplicadaRaceConditionTest(BaseConcurrencyTestCase):
         self.assertEqual(reservas_count, 1,
                          msg=f'Esperava 1 reserva, encontrou {reservas_count}. '
                              f'Resultados: {resultados}')
+        self.assertEqual(sorted(resultados.values()), ['JA_RESERVADO', 'RESERVOU'])
+
+        # Reservas CANCELADA ou RECUSADA não devem impedir nova reserva na mesma área/data
+        Reserva.objects.filter(area=area, data=data_reserva).update(status='CANCELADA')
+        nova_reserva, criada_apos_cancelamento = criar_reserva_area_comum(
+            area_id=area.id,
+            morador=self.morador_2,
+            data=data_reserva,
+            horario_inicio='18:00',
+            horario_fim='22:00',
+        )
+        self.assertTrue(criada_apos_cancelamento)
+        self.assertIsNotNone(nova_reserva)
 
 
 # ═══════════════════════════════════════════════════════════════════════
