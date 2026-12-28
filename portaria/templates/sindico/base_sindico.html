@@ -8,129 +8,331 @@
     <link rel="icon" href="/img/logo.ico" type="image/x-icon">
     <link rel="manifest" href="/static/manifest.json">
     <meta name="theme-color" content="#0f172a">
+    <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="apple-touch-icon" href="/static/img/icon-192.png">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    
-    <link rel="stylesheet" href="{% static 'css/sindico.css' %}">
+    <link rel="stylesheet" href="{% static 'css/sindico.css' %}?v=20261228b">
 </head>
 <body>
     {% include "includes/splash_screen.html" %}
-    
-    <header class="topbar">
-        <div class="d-flex justify-content-between align-items-center topbar-container">
-            <span class="topbar-brand" style="max-width: calc(100vw - 180px); min-width: 0;">
+    {% with condo_ctx=condominio|default:condominio_atual %}
+    <nav class="navbar navbar-expand-lg navbar-glass navbar-sindico sticky-top">
+        <div class="container-fluid px-3 px-xl-4">
+            <div class="navbar-brand d-flex align-items-center mb-0 me-2 me-xl-3">
+                <a href="{% url 'sindico_painel' %}" class="text-decoration-none flex-shrink-0">
+                    {% if condo_ctx and condo_ctx.logo %}
+                    <img src="{{ condo_ctx.logo.url }}" alt="{{ condo_ctx.nome }}" width="28" height="28" class="brand-logo brand-logo-img" onerror="this.style.display='none'">
+                    {% else %}
+                    <img src="/img/logo.ico" alt="Logo" width="28" height="28" class="brand-logo brand-logo-img" onerror="this.style.display='none'">
+                    {% endif %}
+                </a>
+
                 {% if request.user.condominios.count > 1 %}
-                <div class="dropdown d-inline">
-                    <button class="btn btn-link text-white text-decoration-none p-0 fw-bold dropdown-toggle d-inline-flex align-items-center" style="max-width: 100%; min-width: 0; overflow: hidden;" type="button" data-bs-toggle="dropdown" aria-expanded="false">
-                        <i class="bi bi-buildings me-1 flex-shrink-0"></i> 
-                        <span class="text-truncate">{{ condominio.nome }}</span>
+                <div class="dropdown ms-2">
+                    <button class="btn btn-link brand-text brand-text-truncate text-decoration-none p-0 dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" style="color: inherit;" title="{% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}">
+                        {% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}
                     </button>
-                    <ul class="dropdown-menu dropdown-menu-dark shadow">
+                    <ul class="dropdown-menu portal-dropdown-menu shadow">
                         {% for c in request.user.condominios.all %}
-                        <li><a class="dropdown-item {% if condominio and c.id == condominio.id %}active{% endif %}" href="{% url 'trocar_condominio' c.id %}">{{ c.nome }}</a></li>
+                        <li><a class="dropdown-item {% if condo_ctx and c.id == condo_ctx.id %}active{% endif %}" href="{% url 'trocar_condominio' c.id %}">{{ c.nome }}</a></li>
                         {% endfor %}
                     </ul>
                 </div>
-                {% elif condominio %}
-                <span class="text-white fw-bold d-inline-flex align-items-center" style="max-width: 100%; min-width: 0; overflow: hidden;">
-                    <i class="bi bi-buildings me-1 flex-shrink-0"></i> 
-                    <span class="text-truncate">{{ condominio.nome }}</span>
-                </span>
                 {% else %}
-                SÍNDICO
-                {% endif %}
-            </span>
-            <div class="d-flex align-items-center gap-2 flex-shrink-0">
-                <a href="{% url 'editar_perfil_sindico' %}" class="topbar-icon" title="Editar Perfil">
-                    <i class="bi bi-person"></i>
-                </a>
-                <a href="{% url 'sindico_mensagens' %}" class="topbar-icon position-relative" title="Mensagens">
-                    <i class="bi bi-chat-dots"></i>
-                    {% if mensagens_nao_lidas > 0 %}
-                    <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger topbar-badge">
-                        {{ mensagens_nao_lidas }}
-                    </span>
-                    {% endif %}
-                </a>
-                <a href="{% url 'sindico_notificacoes' %}" class="topbar-icon position-relative" title="Notificações">
-                    <i class="bi bi-bell"></i>
-                    {% if notificacoes|length > 0 %}
-                    <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger topbar-badge" id="notif-badge" data-count="{{ notificacoes|length }}">
-                        {{ notificacoes|length }}
-                    </span>
-                    {% endif %}
-                </a>
-                <a href="{% url 'sindico_financeiro' %}" class="topbar-icon position-relative" title="Cobranças">
-                    <i class="bi bi-cash-coin"></i>
-                    <span id="badge-cobrancas-top" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger topbar-badge d-none"></span>
-                </a>
-                <button class="topbar-icon border-0" type="button" data-bs-toggle="offcanvas" data-bs-target="#menuSindico" aria-controls="menuSindico" title="Menu Principal">
-                    <i class="bi bi-list"></i>
-                </button>
-            </div>
-        </div>
-    </header>
-
-    
-    <div class="offcanvas offcanvas-end offcanvas-menu" tabindex="-1" id="menuSindico" aria-labelledby="menuSindicoLabel">
-        <div class="offcanvas-header border-bottom border-light border-opacity-10 opacity-100">
-            <h5 class="offcanvas-title fw-bold text-white" id="menuSindicoLabel"><i class="bi bi-grid-fill me-2 text-primary"></i>Menu Principal</h5>
-            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas" aria-label="Close"></button>
-        </div>
-        <div class="offcanvas-body p-0">
-            <div class="list-group list-group-flush rounded-0 mt-2 pb-5">
-                <a href="{% url 'sindico_painel' %}" class="list-group-item list-group-item-action bg-transparent text-white border-0 py-3 fw-medium">
-                    <i class="bi bi-grid-1x2 me-3 fs-5 align-middle text-primary"></i> Painel Inicial
-                </a>
-                <a href="{% url 'sindico_tarefas' %}" class="list-group-item list-group-item-action bg-transparent text-white border-0 py-3 fw-medium">
-                    <i class="bi bi-check2-square me-3 fs-5 align-middle text-warning"></i> Central de Tarefas
-                </a>
-                <a href="{% url 'sindico_financeiro' %}" class="list-group-item list-group-item-action bg-transparent text-white border-0 py-3 fw-medium d-flex align-items-center">
-                    <i class="bi bi-cash-coin me-3 fs-5 text-success"></i> 
-                    <span class="flex-grow-1">Cobranças / Financeiro</span>
-                    <span id="badge-cobrancas-menu" class="badge bg-danger rounded-pill ms-2 d-none"></span>
-                </a>
-                <a href="{% url 'sindico_ocorrencias' %}" class="list-group-item list-group-item-action bg-transparent text-white border-0 py-3 fw-medium">
-                    <i class="bi bi-journal-x me-3 fs-5 align-middle text-danger"></i> Livro Negro / Ocorrências
-                </a>
-                <a href="{% url 'sindico_areas_comuns' %}" class="list-group-item list-group-item-action bg-transparent text-white border-0 py-3 fw-medium">
-                    <i class="bi bi-tree me-3 fs-5 align-middle text-success"></i> Áreas Comuns
-                </a>
-                <a href="{% url 'sindico_portaria' %}" class="list-group-item list-group-item-action bg-transparent text-white border-0 py-3 fw-medium">
-                    <i class="bi bi-person-badge me-3 fs-5 align-middle text-info"></i> Equipe de Portaria
-                </a>
-                <a href="{% url 'criar_zelador' %}" class="list-group-item list-group-item-action bg-transparent text-white border-0 py-3 fw-medium">
-                    <i class="bi bi-tools me-3 fs-5 align-middle text-info"></i> Equipe de Manutenção
-                </a>
-                <a href="{% url 'sindico_criar_pauta' %}" class="list-group-item list-group-item-action bg-transparent text-white border-0 py-3 fw-medium">
-                    <i class="bi bi-clipboard-data me-3 fs-5 align-middle text-warning"></i> Assembleias e Votações
-                </a>
-                <a href="{% url 'sindico_feedbacks' %}" class="list-group-item list-group-item-action bg-transparent text-white border-0 py-3 fw-medium">
-                    <i class="bi bi-chat-left-dots me-3 fs-5 align-middle text-primary"></i> Sugestões e Feedbacks
-                </a>
-                
-                <hr class="border-light border-opacity-10 my-3">
-                
-                <div class="d-flex justify-content-center gap-3 px-3 mb-4 mt-2">
-                    <a href="{% url 'editar_perfil_sindico' %}" class="btn btn-outline-secondary btn-sm rounded-pill px-4 text-white">
-                        <i class="bi bi-person"></i> Perfil
+                <span class="brand-text brand-text-truncate ms-2" title="{% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}">
+                    <a href="{% url 'sindico_painel' %}" class="text-decoration-none" style="color: inherit;">
+                        {% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}
                     </a>
-                    <form action="{% url 'logout' %}" method="post" class="m-0 p-0">
-                        {% csrf_token %}
-                        <button type="submit" class="btn btn-outline-danger btn-sm rounded-pill px-4">
-                            <i class="bi bi-box-arrow-right"></i> Sair
+                </span>
+                {% endif %}
+            </div>
+
+            <button class="navbar-toggler border-0 d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#menuSindico" aria-controls="menuSindico" aria-label="Abrir menu">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+
+            <!-- Barra Superior Desktop (>= 992px) em Linha Única -->
+            <div class="d-none d-lg-flex align-items-center flex-grow-1" id="navbarSindicoDesktop">
+                <ul class="navbar-nav me-auto align-items-lg-center">
+                    <li class="nav-item">
+                        <a class="nav-link {% if active_page == 'painel' or request.resolver_match.url_name == 'sindico_painel' %}active{% endif %}" href="{% url 'sindico_painel' %}">
+                            <i class="bi bi-grid-1x2"></i><span>Painel</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {% if active_page == 'moradores' or 'morador' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'sindico_moradores' %}">
+                            <i class="bi bi-people"></i><span>Moradores</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {% if active_page == 'solicitacoes' or 'solicitac' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'sindico_solicitacoes' %}">
+                            <i class="bi bi-clipboard2-check"></i><span>Solicitações</span>
+                            {% if notif_solicitacoes %}<span class="badge bg-danger rounded-pill">{{ notif_solicitacoes }}</span>{% endif %}
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {% if active_page == 'avisos' or 'aviso' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'sindico_avisos' %}">
+                            <i class="bi bi-megaphone"></i><span>Avisos</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {% if active_page == 'reservas' or 'reserva' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'sindico_reservas' %}">
+                            <i class="bi bi-calendar-check"></i><span>Reservas</span>
+                            {% if notif_reservas %}<span class="badge bg-danger rounded-pill">{{ notif_reservas }}</span>{% endif %}
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {% if request.resolver_match.url_name == 'sindico_financeiro' %}active{% endif %}" href="{% url 'sindico_financeiro' %}">
+                            <i class="bi bi-cash-coin"></i><span>Financeiro</span>
+                            <span id="badge-cobrancas-top" class="badge bg-danger rounded-pill d-none"></span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {% if 'pauta' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'sindico_criar_pauta' %}">
+                            <i class="bi bi-ui-checks"></i><span>Votações</span>
+                        </a>
+                    </li>
+                    <li class="nav-item dropdown">
+                        <a class="nav-link dropdown-toggle {% if request.resolver_match.url_name == 'sindico_mensagens' or request.resolver_match.url_name == 'sindico_tarefas' or request.resolver_match.url_name == 'sindico_ocorrencias' or request.resolver_match.url_name == 'sindico_areas_comuns' or request.resolver_match.url_name == 'sindico_portaria' or request.resolver_match.url_name == 'criar_zelador' or request.resolver_match.url_name == 'sindico_feedbacks' %}active{% endif %}" href="#" id="menuMaisSindico" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                            <i class="bi bi-grid"></i><span>Mais</span>
+                            {% if mensagens_nao_lidas > 0 %}
+                                <span class="badge bg-danger rounded-pill">{{ mensagens_nao_lidas }}</span>
+                            {% endif %}
+                        </a>
+                        <ul class="dropdown-menu portal-dropdown-menu" aria-labelledby="menuMaisSindico">
+                            <li>
+                                <a class="dropdown-item d-flex align-items-center justify-content-between {% if request.resolver_match.url_name == 'sindico_mensagens' %}active{% endif %}" href="{% url 'sindico_mensagens' %}">
+                                    <span><i class="bi bi-chat-dots me-2"></i>Mensagens</span>
+                                    {% if mensagens_nao_lidas > 0 %}
+                                        <span class="badge bg-danger rounded-pill ms-2">{{ mensagens_nao_lidas }}</span>
+                                    {% endif %}
+                                </a>
+                            </li>
+                            <li>
+                                <a class="dropdown-item {% if request.resolver_match.url_name == 'sindico_tarefas' %}active{% endif %}" href="{% url 'sindico_tarefas' %}">
+                                    <i class="bi bi-check2-square me-2"></i>Central de Tarefas
+                                </a>
+                            </li>
+                            <li>
+                                <a class="dropdown-item {% if request.resolver_match.url_name == 'sindico_ocorrencias' %}active{% endif %}" href="{% url 'sindico_ocorrencias' %}">
+                                    <i class="bi bi-journal-x text-danger me-2"></i>Livro Negro / Ocorrências
+                                </a>
+                            </li>
+                            <li>
+                                <a class="dropdown-item {% if request.resolver_match.url_name == 'sindico_areas_comuns' %}active{% endif %}" href="{% url 'sindico_areas_comuns' %}">
+                                    <i class="bi bi-tree me-2"></i>Áreas Comuns
+                                </a>
+                            </li>
+                            <li>
+                                <a class="dropdown-item {% if request.resolver_match.url_name == 'sindico_portaria' %}active{% endif %}" href="{% url 'sindico_portaria' %}">
+                                    <i class="bi bi-person-badge me-2"></i>Equipe de Portaria
+                                </a>
+                            </li>
+                            <li>
+                                <a class="dropdown-item {% if request.resolver_match.url_name == 'criar_zelador' %}active{% endif %}" href="{% url 'criar_zelador' %}">
+                                    <i class="bi bi-tools me-2"></i>Equipe de Manutenção
+                                </a>
+                            </li>
+                            <li>
+                                <a class="dropdown-item {% if request.resolver_match.url_name == 'sindico_feedbacks' %}active{% endif %}" href="{% url 'sindico_feedbacks' %}">
+                                    <i class="bi bi-chat-left-dots me-2"></i>Sugestões e Feedbacks
+                                </a>
+                            </li>
+                        </ul>
+                    </li>
+                </ul>
+
+                <!-- Notificações + Bloco compacto do usuário (Desktop) -->
+                <div class="d-flex align-items-center gap-2 ms-2 flex-shrink-0">
+                    <a href="{% url 'sindico_notificacoes' %}" class="btn portal-bell-btn position-relative {% if request.resolver_match.url_name == 'sindico_notificacoes' %}active{% endif %}" title="Notificações" aria-label="Notificações">
+                        <i class="bi bi-bell"></i>
+                        {% if notificacoes|length > 0 %}
+                        <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger portal-bell-badge" id="notif-badge" data-count="{{ notificacoes|length }}">
+                            {{ notificacoes|length }}
+                        </span>
+                        {% endif %}
+                    </a>
+
+                    <div class="dropdown">
+                        <button class="btn portal-user-pill dropdown-toggle d-inline-flex align-items-center gap-2" type="button" id="menuUsuarioSindico" data-bs-toggle="dropdown" aria-expanded="false">
+                            <i class="bi bi-person-circle fs-6"></i>
+                            <span class="portal-user-name">{{ request.user.first_name|default:request.user.username }}</span>
                         </button>
-                    </form>
+                        <ul class="dropdown-menu dropdown-menu-end portal-dropdown-menu" aria-labelledby="menuUsuarioSindico">
+                            <li class="px-3 py-2 border-bottom">
+                                <div class="fw-bold small text-dark text-truncate" style="max-width: 210px;">{{ request.user.get_full_name|default:request.user.username }}</div>
+                                <div class="text-muted" style="font-size: 0.75rem;">Síndico</div>
+                            </li>
+                            <li>
+                                <a class="dropdown-item {% if request.resolver_match.url_name == 'editar_perfil_sindico' %}active{% endif %}" href="{% url 'editar_perfil_sindico' %}">
+                                    <i class="bi bi-person me-2"></i>Meu Perfil
+                                </a>
+                            </li>
+                            <li><hr class="dropdown-divider my-1"></li>
+                            <li>
+                                <form action="{% url 'logout' %}" method="post" class="m-0 p-0">
+                                    {% csrf_token %}
+                                    <button type="submit" class="dropdown-item text-danger fw-semibold">
+                                        <i class="bi bi-box-arrow-right me-2"></i>Sair
+                                    </button>
+                                </form>
+                            </li>
+                        </ul>
+                    </div>
                 </div>
             </div>
         </div>
-    </div>
+    </nav>
 
-    
+    <!-- Gaveta Lateral Mobile / Tablet (< 992px) — Estilo App Moderno (Grade 2 Colunas) -->
+    <div class="offcanvas offcanvas-end portal-offcanvas d-lg-none" tabindex="-1" id="menuSindico" aria-labelledby="menuSindicoLabel">
+        <div class="offcanvas-header portal-offcanvas-header align-items-start">
+            <div class="portal-offcanvas-brand flex-grow-1 pe-2" style="min-width: 0; overflow: hidden;">
+                <div class="d-flex align-items-center gap-2" style="min-width: 0;">
+                    {% if condo_ctx and condo_ctx.logo %}
+                    <img src="{{ condo_ctx.logo.url }}" alt="{{ condo_ctx.nome }}" width="36" height="36" class="portal-offcanvas-logo" style="width: 36px; height: 36px; max-width: 36px; max-height: 36px; object-fit: contain; flex-shrink: 0;" onerror="this.style.display='none'">
+                    {% else %}
+                    <img src="/img/logo.ico" alt="Logo" width="36" height="36" class="portal-offcanvas-logo" style="width: 36px; height: 36px; max-width: 36px; max-height: 36px; object-fit: contain; flex-shrink: 0;" onerror="this.style.display='none'">
+                    {% endif %}
+                    <h6 class="offcanvas-title fw-bold text-white mb-0 text-truncate" id="menuSindicoLabel" style="min-width: 0;">
+                        {% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}
+                    </h6>
+                </div>
+                <div class="portal-offcanvas-user mt-2 pt-2">
+                    <div class="fw-semibold small text-white text-truncate">
+                        <i class="bi bi-person-circle me-1"></i>{{ request.user.get_full_name|default:request.user.username }}
+                    </div>
+                    <div class="portal-offcanvas-role text-white-85 text-truncate">Síndico</div>
+                </div>
+            </div>
+            <button type="button" class="btn-close btn-close-white mt-1 flex-shrink-0" style="position: relative; z-index: 2; flex-shrink: 0;" data-bs-dismiss="offcanvas" aria-label="Fechar menu"></button>
+        </div>
+
+        <div class="offcanvas-body portal-offcanvas-body">
+            {% if request.user.condominios.count > 1 %}
+            <div class="portal-offcanvas-condos mb-3">
+                <div class="small fw-bold text-muted mb-2"><i class="bi bi-buildings me-1"></i>Trocar Condomínio</div>
+                <div class="d-flex flex-wrap gap-1">
+                    {% for c in request.user.condominios.all %}
+                    <a href="{% url 'trocar_condominio' c.id %}" class="btn btn-sm rounded-pill {% if condo_ctx and c.id == condo_ctx.id %}btn-primary{% else %}btn-outline-secondary bg-white{% endif %} text-truncate" style="max-width: 100%;">
+                        {{ c.nome }}
+                    </a>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
+            <div class="portal-menu-grid" role="navigation" aria-label="Menu principal do síndico">
+                <a href="{% url 'sindico_painel' %}" class="portal-tile {% if active_page == 'painel' or request.resolver_match.url_name == 'sindico_painel' %}active{% endif %}">
+                    <span class="portal-tile-icon"><i class="bi bi-grid-1x2"></i></span>
+                    <span class="portal-tile-label">Painel</span>
+                </a>
+
+                <a href="{% url 'sindico_moradores' %}" class="portal-tile {% if active_page == 'moradores' or 'morador' in request.resolver_match.url_name %}active{% endif %}">
+                    <span class="portal-tile-icon"><i class="bi bi-people-fill"></i></span>
+                    <span class="portal-tile-label">Moradores</span>
+                </a>
+
+                <a href="{% url 'sindico_solicitacoes' %}" class="portal-tile {% if active_page == 'solicitacoes' or 'solicitac' in request.resolver_match.url_name %}active{% endif %}">
+                    {% if notif_solicitacoes %}
+                        <span class="portal-tile-badge" data-badge-sync="solicitacoes">{{ notif_solicitacoes }}</span>
+                    {% endif %}
+                    <span class="portal-tile-icon"><i class="bi bi-clipboard2-check-fill"></i></span>
+                    <span class="portal-tile-label">Solicitações</span>
+                </a>
+
+                <a href="{% url 'sindico_avisos' %}" class="portal-tile {% if active_page == 'avisos' or 'aviso' in request.resolver_match.url_name %}active{% endif %}">
+                    <span class="portal-tile-icon"><i class="bi bi-megaphone-fill"></i></span>
+                    <span class="portal-tile-label">Avisos</span>
+                </a>
+
+                <a href="{% url 'sindico_reservas' %}" class="portal-tile {% if active_page == 'reservas' or 'reserva' in request.resolver_match.url_name %}active{% endif %}">
+                    {% if notif_reservas %}
+                        <span class="portal-tile-badge" data-badge-sync="reservas">{{ notif_reservas }}</span>
+                    {% endif %}
+                    <span class="portal-tile-icon"><i class="bi bi-calendar-check-fill"></i></span>
+                    <span class="portal-tile-label">Reservas</span>
+                </a>
+
+                <a href="{% url 'sindico_financeiro' %}" class="portal-tile {% if request.resolver_match.url_name == 'sindico_financeiro' %}active{% endif %}">
+                    <span class="portal-tile-badge d-none" data-badge-sync="cobrancas"></span>
+                    <span class="portal-tile-icon"><i class="bi bi-cash-coin"></i></span>
+                    <span class="portal-tile-label">Financeiro</span>
+                </a>
+
+                <a href="{% url 'sindico_criar_pauta' %}" class="portal-tile {% if 'pauta' in request.resolver_match.url_name %}active{% endif %}">
+                    <span class="portal-tile-icon"><i class="bi bi-ui-checks"></i></span>
+                    <span class="portal-tile-label">Votações</span>
+                </a>
+
+                <a href="{% url 'sindico_mensagens' %}" class="portal-tile {% if request.resolver_match.url_name == 'sindico_mensagens' %}active{% endif %}">
+                    {% if mensagens_nao_lidas > 0 %}
+                        <span class="portal-tile-badge" data-badge-sync="mensagens">{{ mensagens_nao_lidas }}</span>
+                    {% endif %}
+                    <span class="portal-tile-icon"><i class="bi bi-chat-dots-fill"></i></span>
+                    <span class="portal-tile-label">Mensagens</span>
+                </a>
+
+                <a href="{% url 'sindico_notificacoes' %}" class="portal-tile {% if request.resolver_match.url_name == 'sindico_notificacoes' %}active{% endif %}">
+                    {% if notificacoes|length > 0 %}
+                        <span class="portal-tile-badge" data-badge-sync="notificacoes">{{ notificacoes|length }}</span>
+                    {% endif %}
+                    <span class="portal-tile-icon"><i class="bi bi-bell-fill"></i></span>
+                    <span class="portal-tile-label">Notificações</span>
+                </a>
+
+                <a href="{% url 'sindico_tarefas' %}" class="portal-tile {% if request.resolver_match.url_name == 'sindico_tarefas' %}active{% endif %}">
+                    <span class="portal-tile-icon"><i class="bi bi-check2-square"></i></span>
+                    <span class="portal-tile-label">Tarefas</span>
+                </a>
+
+                <a href="{% url 'sindico_ocorrencias' %}" class="portal-tile {% if request.resolver_match.url_name == 'sindico_ocorrencias' %}active{% endif %}">
+                    <span class="portal-tile-icon portal-tile-icon-danger"><i class="bi bi-journal-x"></i></span>
+                    <span class="portal-tile-label">Ocorrências</span>
+                </a>
+
+                <a href="{% url 'sindico_areas_comuns' %}" class="portal-tile {% if request.resolver_match.url_name == 'sindico_areas_comuns' %}active{% endif %}">
+                    <span class="portal-tile-icon"><i class="bi bi-tree-fill"></i></span>
+                    <span class="portal-tile-label">Áreas Comuns</span>
+                </a>
+
+                <a href="{% url 'sindico_portaria' %}" class="portal-tile {% if request.resolver_match.url_name == 'sindico_portaria' %}active{% endif %}">
+                    <span class="portal-tile-icon"><i class="bi bi-person-badge-fill"></i></span>
+                    <span class="portal-tile-label">Portaria</span>
+                </a>
+
+                <a href="{% url 'criar_zelador' %}" class="portal-tile {% if request.resolver_match.url_name == 'criar_zelador' %}active{% endif %}">
+                    <span class="portal-tile-icon"><i class="bi bi-tools"></i></span>
+                    <span class="portal-tile-label">Manutenção</span>
+                </a>
+
+                <a href="{% url 'sindico_feedbacks' %}" class="portal-tile {% if request.resolver_match.url_name == 'sindico_feedbacks' %}active{% endif %}">
+                    <span class="portal-tile-icon"><i class="bi bi-chat-left-dots-fill"></i></span>
+                    <span class="portal-tile-label">Feedbacks</span>
+                </a>
+            </div>
+        </div>
+
+        <div class="portal-offcanvas-footer">
+            <div class="d-flex align-items-center gap-2">
+                <a href="{% url 'editar_perfil_sindico' %}" class="btn btn-outline-primary btn-sm flex-fill rounded-pill fw-semibold py-2 {% if request.resolver_match.url_name == 'editar_perfil_sindico' %}active{% endif %}">
+                    <i class="bi bi-person me-1"></i>Meu Perfil
+                </a>
+                <form action="{% url 'logout' %}" method="post" class="m-0 flex-fill">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-outline-danger btn-sm w-100 rounded-pill fw-semibold py-2">
+                        <i class="bi bi-box-arrow-right me-1"></i>Sair
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+    {% endwith %}
+
     <main class="main-container">
         {% if messages %}
             {% for message in messages %}
@@ -144,27 +346,26 @@
         {% block content %}{% endblock %}
     </main>
 
-    
     {% if condominio %}
-    <nav class="bottom-nav">
-        <a href="{% url 'sindico_painel' %}" class="nav-item {% if active_page == 'painel' %}active{% endif %}">
+    <nav class="bottom-nav d-lg-none">
+        <a href="{% url 'sindico_painel' %}" class="nav-item {% if active_page == 'painel' or request.resolver_match.url_name == 'sindico_painel' %}active{% endif %}">
             <i class="bi bi-grid-1x2"></i>
             <span>Painel</span>
         </a>
-        <a href="{% url 'sindico_moradores' %}" class="nav-item {% if active_page == 'moradores' %}active{% endif %}">
+        <a href="{% url 'sindico_moradores' %}" class="nav-item {% if active_page == 'moradores' or 'morador' in request.resolver_match.url_name %}active{% endif %}">
             <i class="bi bi-people"></i>
             <span>Moradores</span>
         </a>
-        <a href="{% url 'sindico_solicitacoes' %}" class="nav-item {% if active_page == 'solicitacoes' %}active{% endif %}">
+        <a href="{% url 'sindico_solicitacoes' %}" class="nav-item {% if active_page == 'solicitacoes' or 'solicitac' in request.resolver_match.url_name %}active{% endif %}">
             <i class="bi bi-clipboard"></i>
             {% if notif_solicitacoes %}<span class="notification-badge">{{ notif_solicitacoes }}</span>{% endif %}
             <span>Solicitações</span>
         </a>
-        <a href="{% url 'sindico_avisos' %}" class="nav-item {% if active_page == 'avisos' %}active{% endif %}">
+        <a href="{% url 'sindico_avisos' %}" class="nav-item {% if active_page == 'avisos' or 'aviso' in request.resolver_match.url_name %}active{% endif %}">
             <i class="bi bi-megaphone"></i>
             <span>Avisos</span>
         </a>
-        <a href="{% url 'sindico_reservas' %}" class="nav-item {% if active_page == 'reservas' %}active{% endif %}">
+        <a href="{% url 'sindico_reservas' %}" class="nav-item {% if active_page == 'reservas' or 'reserva' in request.resolver_match.url_name %}active{% endif %}">
             <i class="bi bi-calendar-check"></i>
             {% if notif_reservas %}<span class="notification-badge">{{ notif_reservas }}</span>{% endif %}
             <span>Reservas</span>
@@ -232,7 +433,7 @@
                 });
             }
         }
-        
+
         document.addEventListener("DOMContentLoaded", function() {
             if ("Notification" in window) {
                 if (Notification.permission !== "granted" && Notification.permission !== "denied") {
@@ -250,7 +451,7 @@
             var lastCountNotif = parseInt(localStorage.getItem("sindico_notif_count")) || 0;
             if (countNotif > lastCountNotif) {
                 if ("Notification" in window && Notification.permission === "granted") {
-                    new Notification('{{ condominio.nome|default:"KSTech Condomínios" }}', { 
+                    new Notification('{{ condominio.nome|default:"KSTech Condomínios" }}', {
                         body: 'Você tem uma nova notificação ou atualização.',
                         icon: '/static/img/icon-192.png'
                     });
@@ -268,9 +469,14 @@
             var count = cobrancasAnalise.length;
             if (count > 0) {
                 var bTop = document.getElementById('badge-cobrancas-top');
-                var bMenu = document.getElementById('badge-cobrancas-menu');
-                if (bTop) { bTop.textContent = count; bTop.classList.remove('d-none'); bTop.classList.add('d-block'); }
-                if (bMenu) { bMenu.textContent = count; bMenu.classList.remove('d-none'); bMenu.classList.add('d-block'); }
+                if (bTop) {
+                    bTop.textContent = String(count);
+                    bTop.classList.remove('d-none');
+                }
+                document.querySelectorAll('[data-badge-sync="cobrancas"]').forEach(function(el) {
+                    el.textContent = String(count);
+                    el.classList.remove('d-none');
+                });
             }
         });
     </script>
