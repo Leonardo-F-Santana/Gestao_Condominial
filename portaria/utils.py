@@ -588,6 +588,31 @@ def gerar_codigo_autenticidade_ata(pauta, quorum, opcoes_apuradas, status=None):
     return f"ATA-{pauta.id}-{blocos}"
 
 
+def gerar_protocolo_voto(voto, pauta=None):
+    """
+    Gera protocolo determinístico HMAC-SHA256 usando settings.SECRET_KEY a partir
+    dos dados estruturais do registro de voto (sem coluna adicional no banco).
+    Aceita `pauta` já carregada em memória para evitar consultas N+1 quando
+    `voto` é carregado com `.only(...)` em pautas secretas.
+    """
+    pauta_ref = pauta or voto.pauta
+    payload = {
+        'tipo': 'PROTOCOLO_VOTO',
+        'voto_id': int(voto.id),
+        'pauta_id': int(pauta_ref.id),
+        'condominio_id': int(pauta_ref.condominio_id),
+        'bloco': (voto.bloco or '').strip().upper(),
+        'apartamento': (voto.apartamento or '').strip().upper(),
+        'data_voto': voto.data_voto.isoformat() if voto.data_voto else '',
+        'voto_secreto': bool(pauta_ref.voto_secreto),
+    }
+    mensagem = json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+    chave = str(settings.SECRET_KEY).encode('utf-8')
+    digest_hex = hmac.new(chave, mensagem, hashlib.sha256).hexdigest()[:12].upper()
+    blocos = '-'.join(digest_hex[i:i + 4] for i in range(0, 12, 4))
+    return f"VOTO-{pauta_ref.id}-{blocos}"
+
+
 def criar_reserva_area_comum(
     *,
     area_id,

@@ -579,3 +579,372 @@ class AssembleiaAtaOficialTests(TestCase):
         # Síndico B (outro condomínio) -> HTTP 404
         resp_sb = self.client_sb.get(url)
         self.assertEqual(resp_sb.status_code, 404)
+
+
+import json
+import re
+from .utils import gerar_protocolo_voto
+
+
+class AssembleiaMoradorExperienciaTests(TestCase):
+    def setUp(self):
+        self.cond_a = Condominio.objects.create(nome='Residencial Morador Alfa', endereco='Rua Alfa, 10')
+        self.cond_b = Condominio.objects.create(nome='Residencial Morador Beta', endereco='Rua Beta, 20')
+
+        # Dois moradores aprovados na MESMA unidade com variações de caixa/espaços
+        self.user_m1a = User.objects.create_user(
+            username='mor_exp_1a', password='Password@123', tipo_usuario='morador'
+        )
+        self.user_m1a.condominios.add(self.cond_a)
+        self.m1a = Morador.objects.create(
+            usuario=self.user_m1a, condominio=self.cond_a, nome='Alice Apto 101',
+            bloco='a ', apartamento='101', status_aprovacao='APROVADO',
+        )
+
+        self.user_m1b = User.objects.create_user(
+            username='mor_exp_1b', password='Password@123', tipo_usuario='morador'
+        )
+        self.user_m1b.condominios.add(self.cond_a)
+        self.m1b = Morador.objects.create(
+            usuario=self.user_m1b, condominio=self.cond_a, nome='Bruno Apto 101',
+            bloco='A', apartamento=' 101 ', status_aprovacao='APROVADO',
+        )
+
+        # Morador do Bloco B (outra unidade no Condomínio A)
+        self.user_mb = User.objects.create_user(
+            username='mor_exp_b', password='Password@123', tipo_usuario='morador'
+        )
+        self.user_mb.condominios.add(self.cond_a)
+        self.mb = Morador.objects.create(
+            usuario=self.user_mb, condominio=self.cond_a, nome='Diego Bloco B',
+            bloco='B', apartamento='201', status_aprovacao='APROVADO',
+        )
+
+        # Morador pendente no Condomínio A
+        self.user_pend = User.objects.create_user(
+            username='mor_exp_pend', password='Password@123', tipo_usuario='morador'
+        )
+        self.user_pend.condominios.add(self.cond_a)
+        self.m_pend = Morador.objects.create(
+            usuario=self.user_pend, condominio=self.cond_a, nome='Eva Pendente',
+            bloco='A', apartamento='109', status_aprovacao='AGUARDANDO',
+        )
+
+        # Morador aprovado no Condomínio B
+        self.user_cond_b = User.objects.create_user(
+            username='mor_exp_cond_b', password='Password@123', tipo_usuario='morador'
+        )
+        self.user_cond_b.condominios.add(self.cond_b)
+        self.m_cond_b = Morador.objects.create(
+            usuario=self.user_cond_b, condominio=self.cond_b, nome='Fernanda Beta',
+            bloco='A', apartamento='101', status_aprovacao='APROVADO',
+        )
+
+        self.client_m1a = Client()
+        self.client_m1a.force_login(self.user_m1a)
+
+        self.client_m1b = Client()
+        self.client_m1b.force_login(self.user_m1b)
+
+        self.client_mb = Client()
+        self.client_mb.force_login(self.user_mb)
+
+        self.client_pend = Client()
+        self.client_pend.force_login(self.user_pend)
+
+        self.client_cond_b = Client()
+        self.client_cond_b.force_login(self.user_cond_b)
+
+    def _criar_pauta(
+        self,
+        *,
+        titulo='Pauta Assembleia',
+        voto_secreto=False,
+        delta_inicio_h=-1,
+        delta_fim_h=4,
+        abrangencia='GERAL',
+        bloco_alvo=None,
+        opcoes=('Aprovar', 'Rejeitar'),
+        cond=None,
+    ):
+        agora = timezone.now()
+        pauta = Pauta.objects.create(
+            condominio=cond or self.cond_a,
+            titulo=titulo,
+            descricao='Descrição oficial da pauta.',
+            data_inicio=agora + timedelta(hours=delta_inicio_h),
+            data_fim=agora + timedelta(hours=delta_fim_h),
+            voto_secreto=voto_secreto,
+            abrangencia=abrangencia,
+            bloco_alvo=bloco_alvo,
+        )
+        ops = [Opcao.objects.create(pauta=pauta, texto=txt) for txt in opcoes]
+        return pauta, ops
+
+    def test_voto_pauta_aberta_gera_comprovante_deterministico_e_exibe_opcao(self):
+        pauta, ops = self._criar_pauta(
+            titulo='Instalação de Bicicletário',
+            voto_secreto=False,
+            opcoes=('Aprovar Bicicletário', 'Rejeitar Bicicletário'),
+        )
+        resp_post = self.client_m1a.post(
+            reverse('morador_votar_pauta', kwargs={'pauta_id': pauta.id}),
+            {'opcao_id': ops[0].id},
+        )
+        self.assertEqual(resp_post.status_code, 302)
+        self.assertEqual(resp_post.url, f"{reverse('morador_pautas_lista')}?comprovante={pauta.id}")
+
+        voto = Voto.objects.get(pauta=pauta)
+        protocolo_esperado = gerar_protocolo_voto(voto, pauta=pauta)
+        self.assertRegex(protocolo_esperado, rf'^VOTO-{pauta.id}-[A-F0-9]{{4}}-[A-F0-9]{{4}}-[A-F0-9]{{4}}$')
+        self.assertEqual(protocolo_esperado, gerar_protocolo_voto(voto))
+
+        resp_lista = self.client_m1a.get(resp_post.url)
+        self.assertEqual(resp_lista.status_code, 200)
+        self.assertEqual(resp_lista.context['comprovante_abrir_id'], pauta.id)
+        self.assertEqual(resp_lista.context['aba_inicial'], 'votadas')
+
+        comp = resp_lista.context['comprovantes_data'][str(pauta.id)]
+        self.assertEqual(comp['protocolo'], protocolo_esperado)
+        self.assertFalse(comp['voto_secreto'])
+        self.assertEqual(comp['opcao_texto'], 'Aprovar Bicicletário')
+        self.assertContains(resp_lista, protocolo_esperado)
+
+        html = resp_lista.content.decode('utf-8')
+        match = re.search(
+            r'<script id="morador-comprovantes-data" type="application/json">(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        payload_json = json.loads(match.group(1))
+        self.assertEqual(payload_json[str(pauta.id)]['protocolo'], protocolo_esperado)
+        self.assertEqual(payload_json[str(pauta.id)]['opcao_texto'], 'Aprovar Bicicletário')
+
+    def test_voto_pauta_secreta_gera_comprovante_e_nunca_expoe_opcao(self):
+        texto_secreto = 'OPCAO_CONFIDENCIAL_UNICA_777'
+        pauta, ops = self._criar_pauta(
+            titulo='Eleição do Conselho Fiscal',
+            voto_secreto=True,
+            opcoes=(texto_secreto, 'Chapa Concorrente 888'),
+        )
+        resp_post = self.client_m1a.post(
+            reverse('morador_votar_pauta', kwargs={'pauta_id': pauta.id}),
+            {'opcao_id': ops[0].id},
+        )
+        self.assertEqual(resp_post.status_code, 302)
+
+        voto = Voto.objects.get(pauta=pauta)
+        protocolo_esperado = gerar_protocolo_voto(voto, pauta=pauta)
+
+        resp_lista = self.client_m1a.get(resp_post.url)
+        self.assertEqual(resp_lista.status_code, 200)
+        self.assertEqual(resp_lista.context['comprovante_abrir_id'], pauta.id)
+
+        comp = resp_lista.context['comprovantes_data'][str(pauta.id)]
+        self.assertEqual(comp['protocolo'], protocolo_esperado)
+        self.assertTrue(comp['voto_secreto'])
+        self.assertIsNone(comp['opcao_texto'])
+
+        # Garantia absoluta no HTML e no payload JSON de comprovantes
+        self.assertContains(resp_lista, protocolo_esperado)
+        self.assertNotContains(resp_lista, texto_secreto)
+        html = resp_lista.content.decode('utf-8')
+        match = re.search(
+            r'<script id="morador-comprovantes-data" type="application/json">(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        payload_json = json.loads(match.group(1))
+        self.assertIsNone(payload_json[str(pauta.id)]['opcao_texto'])
+
+    def test_um_apto_um_voto_segundo_morador_mesma_unidade_ve_comprovante_e_bloqueado(self):
+        pauta_aberta, ops_ab = self._criar_pauta(
+            titulo='Pauta Aberta Compartilhada',
+            voto_secreto=False,
+            opcoes=('Sim Compartilhado', 'Não Compartilhado'),
+        )
+        pauta_secreta, ops_sec = self._criar_pauta(
+            titulo='Pauta Secreta Compartilhada',
+            voto_secreto=True,
+            opcoes=('SECRETO_UNIDADE_101', 'Outra Chapa'),
+        )
+
+        # Antes do voto: 2º morador vê 2 pautas pendentes no context processor
+        resp_antes = self.client_m1b.get(reverse('morador_pautas_lista'))
+        self.assertEqual(resp_antes.context['votacoes_pendentes_count'], 2)
+        self.assertEqual(resp_antes.context['contadores_status']['pendentes'], 2)
+
+        # 1º morador (m1a: bloco='a ', apto='101') vota nas duas pautas
+        self.assertEqual(
+            self.client_m1a.post(
+                reverse('morador_votar_pauta', kwargs={'pauta_id': pauta_aberta.id}),
+                {'opcao_id': ops_ab[0].id},
+            ).status_code,
+            302,
+        )
+        self.assertEqual(
+            self.client_m1a.post(
+                reverse('morador_votar_pauta', kwargs={'pauta_id': pauta_secreta.id}),
+                {'opcao_id': ops_sec[0].id},
+            ).status_code,
+            302,
+        )
+
+        # 2º morador da mesma unidade (m1b: bloco='A', apto=' 101 ') vê ambas como já votadas
+        resp_m1b = self.client_m1b.get(reverse('morador_pautas_lista'))
+        self.assertEqual(resp_m1b.status_code, 200)
+        self.assertEqual(resp_m1b.context['votacoes_pendentes_count'], 0)
+        self.assertEqual(resp_m1b.context['contadores_status']['pendentes'], 0)
+        self.assertEqual(resp_m1b.context['contadores_status']['votadas'], 2)
+
+        comp_ab = resp_m1b.context['comprovantes_data'][str(pauta_aberta.id)]
+        comp_sec = resp_m1b.context['comprovantes_data'][str(pauta_secreta.id)]
+        self.assertEqual(comp_ab['opcao_texto'], 'Sim Compartilhado')
+        self.assertIsNone(comp_sec['opcao_texto'])
+        self.assertNotContains(resp_m1b, 'SECRETO_UNIDADE_101')
+
+        # 2º morador é bloqueado ao tentar votar novamente (403 programático e 302 amigável em HTML)
+        resp_dup = self.client_m1b.post(
+            reverse('morador_votar_pauta', kwargs={'pauta_id': pauta_aberta.id}),
+            {'opcao_id': ops_ab[1].id},
+        )
+        self.assertEqual(resp_dup.status_code, 403)
+
+        resp_dup_html = self.client_m1b.post(
+            reverse('morador_votar_pauta', kwargs={'pauta_id': pauta_aberta.id}),
+            {'opcao_id': ops_ab[1].id},
+            HTTP_ACCEPT='text/html',
+        )
+        self.assertEqual(resp_dup_html.status_code, 302)
+        self.assertEqual(Voto.objects.filter(pauta=pauta_aberta).count(), 1)
+
+    def test_resultado_pos_encerramento_oculto_ativa_agendada_e_sem_votos_individuais(self):
+        pauta_agendada, _ = self._criar_pauta(
+            titulo='Pauta Futura', delta_inicio_h=2, delta_fim_h=6
+        )
+        pauta_ativa, ops_at = self._criar_pauta(
+            titulo='Pauta Em Andamento', delta_inicio_h=-1, delta_fim_h=5
+        )
+        Voto.objects.create(
+            pauta=pauta_ativa, morador=self.mb, opcao_escolhida=ops_at[0], bloco='B', apartamento='201'
+        )
+
+        pauta_enc_venc, ops_ev = self._criar_pauta(
+            titulo='Pauta Encerrada Vencedora',
+            voto_secreto=False,
+            delta_inicio_h=-5,
+            delta_fim_h=-1,
+            opcoes=('Pintura Azul', 'Pintura Cinza'),
+        )
+        Voto.objects.create(
+            pauta=pauta_enc_venc, morador=self.m1a, opcao_escolhida=ops_ev[0], bloco='A', apartamento='101'
+        )
+        Voto.objects.create(
+            pauta=pauta_enc_venc, morador=self.mb, opcao_escolhida=ops_ev[0], bloco='B', apartamento='201'
+        )
+
+        pauta_enc_empate, ops_ee = self._criar_pauta(
+            titulo='Pauta Encerrada Empate', delta_inicio_h=-6, delta_fim_h=-2
+        )
+        Voto.objects.create(
+            pauta=pauta_enc_empate, morador=self.m1a, opcao_escolhida=ops_ee[0], bloco='A', apartamento='101'
+        )
+        Voto.objects.create(
+            pauta=pauta_enc_empate, morador=self.mb, opcao_escolhida=ops_ee[1], bloco='B', apartamento='201'
+        )
+
+        pauta_enc_vazia, _ = self._criar_pauta(
+            titulo='Pauta Encerrada Sem Votos', delta_inicio_h=-7, delta_fim_h=-3
+        )
+
+        resp = self.client_m1a.get(reverse('morador_pautas_lista'))
+        self.assertEqual(resp.status_code, 200)
+
+        resultados = resp.context['resultados_data']
+        # NUNCA expõe apuração de pautas ATIVA ou AGENDADA
+        self.assertNotIn(str(pauta_agendada.id), resultados)
+        self.assertNotIn(str(pauta_ativa.id), resultados)
+        for p in resp.context['pautas_pendentes'] + resp.context['pautas_votadas'] + resp.context['pautas_agendadas']:
+            self.assertIsNone(p.resumo_apuracao)
+
+        # Pautas ENCERRADAS expõem somente resultado consolidado (sem votos individuais de outras unidades)
+        res_venc = resultados[str(pauta_enc_venc.id)]
+        self.assertEqual(res_venc['resultado_tipo'], 'VENCEDORA_UNICA')
+        self.assertEqual(res_venc['quorum']['total_votantes'], 2)
+        self.assertEqual(res_venc['quorum']['total_elegiveis'], 2)
+        self.assertEqual(res_venc['quorum']['percentual'], 100.0)
+        self.assertEqual(res_venc['opcoes_vencedoras'][0]['texto'], 'Pintura Azul')
+        self.assertNotIn('votos_detalhados', res_venc)
+        self.assertNotIn('Diego Bloco B', json.dumps(resultados))
+        self.assertNotIn('201', json.dumps(resultados))
+
+        self.assertEqual(resultados[str(pauta_enc_empate.id)]['resultado_tipo'], 'EMPATE')
+        self.assertEqual(resultados[str(pauta_enc_vazia.id)]['resultado_tipo'], 'SEM_VOTOS')
+
+    def test_isolamento_elegibilidade_e_anti_idor_comprovante(self):
+        pauta_bloco_a, ops_ba = self._criar_pauta(
+            titulo='Pauta Exclusiva Bloco A',
+            abrangencia='BLOCO',
+            bloco_alvo='A',
+            delta_inicio_h=-2,
+            delta_fim_h=4,
+        )
+        pauta_manual_enc, ops_me = self._criar_pauta(
+            titulo='Pauta Manual Encerrada',
+            abrangencia='MANUAL',
+            delta_inicio_h=-4,
+            delta_fim_h=-1,
+        )
+        pauta_manual_enc.votos_autorizados.set([self.m1a])
+        Voto.objects.create(
+            pauta=pauta_bloco_a, morador=self.m1a, opcao_escolhida=ops_ba[0], bloco='A', apartamento='101'
+        )
+        Voto.objects.create(
+            pauta=pauta_manual_enc, morador=self.m1a, opcao_escolhida=ops_me[0], bloco='A', apartamento='101'
+        )
+
+        # 1) Morador pendente no Condomínio A
+        resp_pend = self.client_pend.get(f"{reverse('morador_pautas_lista')}?comprovante={pauta_bloco_a.id}")
+        self.assertEqual(resp_pend.status_code, 200)
+        self.assertIsNone(resp_pend.context['comprovante_abrir_id'])
+        self.assertEqual(resp_pend.context['comprovantes_data'], {})
+        self.assertEqual(resp_pend.context['resultados_data'], {})
+        self.assertEqual(
+            self.client_pend.post(
+                reverse('morador_votar_pauta', kwargs={'pauta_id': pauta_bloco_a.id}),
+                {'opcao_id': ops_ba[0].id},
+            ).status_code,
+            403,
+        )
+
+        # 2) Morador do Bloco B no Condomínio A (fora do Bloco A e fora da lista Manual)
+        resp_mb = self.client_mb.get(f"{reverse('morador_pautas_lista')}?comprovante={pauta_bloco_a.id}")
+        self.assertEqual(resp_mb.status_code, 200)
+        self.assertIsNone(resp_mb.context['comprovante_abrir_id'])
+        self.assertNotIn(str(pauta_bloco_a.id), resp_mb.context['comprovantes_data'])
+        self.assertNotIn(str(pauta_manual_enc.id), resp_mb.context['resultados_data'])
+        self.assertNotContains(resp_mb, 'Pauta Exclusiva Bloco A')
+        self.assertNotContains(resp_mb, 'Pauta Manual Encerrada')
+        self.assertEqual(
+            self.client_mb.post(
+                reverse('morador_votar_pauta', kwargs={'pauta_id': pauta_bloco_a.id}),
+                {'opcao_id': ops_ba[0].id},
+            ).status_code,
+            403,
+        )
+
+        # 3) Morador do Condomínio B (cross-tenant)
+        resp_cb = self.client_cond_b.get(f"{reverse('morador_pautas_lista')}?comprovante={pauta_bloco_a.id}")
+        self.assertEqual(resp_cb.status_code, 200)
+        self.assertIsNone(resp_cb.context['comprovante_abrir_id'])
+        self.assertEqual(resp_cb.context['comprovantes_data'], {})
+        self.assertEqual(resp_cb.context['resultados_data'], {})
+        self.assertEqual(
+            self.client_cond_b.post(
+                reverse('morador_votar_pauta', kwargs={'pauta_id': pauta_bloco_a.id}),
+                {'opcao_id': ops_ba[0].id},
+            ).status_code,
+            404,
+        )

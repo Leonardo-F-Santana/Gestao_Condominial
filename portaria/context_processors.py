@@ -41,22 +41,26 @@ def notificacoes(request):
                         from django.db.models import Q
                         agora = timezone.now()
                         bloco_morador = (morador.bloco or '').strip()
+                        apto_morador = (morador.apartamento or '').strip()
                         filtro_abrangencia = Q(abrangencia='GERAL') | Q(abrangencia='MANUAL', votos_autorizados=morador)
                         if bloco_morador:
-                            filtro_abrangencia |= Q(abrangencia='BLOCO', bloco_alvo=bloco_morador)
+                            filtro_abrangencia |= Q(abrangencia='BLOCO', bloco_alvo__iexact=bloco_morador)
 
                         pautas_ativas = Pauta.objects.filter(
                             condominio=morador.condominio,
                             data_inicio__lte=agora,
-                            data_fim__gte=agora,
+                            data_fim__gt=agora,
                         ).filter(filtro_abrangencia).distinct()
 
-                        pautas_votadas_ids = Voto.objects.filter(
-                            pauta__in=pautas_ativas,
-                            bloco=morador.bloco,
-                            apartamento=morador.apartamento
-                        ).values_list('pauta_id', flat=True)
-                        votacoes_pendentes_count = pautas_ativas.exclude(id__in=pautas_votadas_ids).count()
+                        if apto_morador:
+                            pautas_votadas_ids = Voto.objects.filter(
+                                pauta__in=pautas_ativas,
+                                bloco__iexact=bloco_morador,
+                                apartamento__iexact=apto_morador,
+                            ).values_list('pauta_id', flat=True)
+                            votacoes_pendentes_count = pautas_ativas.exclude(id__in=pautas_votadas_ids).count()
+                        else:
+                            votacoes_pendentes_count = pautas_ativas.count()
 
             except Exception:
                 pass

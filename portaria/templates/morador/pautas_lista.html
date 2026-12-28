@@ -2,129 +2,1059 @@
 {% block title %}Assembleias & Votações - Portal do Morador{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
-    <h4 class="fw-bold mb-0 text-stone-600">
-        <i class="bi bi-ui-checks icon-primary"></i> Assembleias & Votações
-    </h4>
-</div>
-    
-    <!-- Pautas Ativas -->
-    <h4>Votações Abertas</h4>
-    <div class="row">
-        {% for pauta in pautas_ativas %}
-        <div class="col-md-6 mb-3">
-            <div class="card shadow-sm border-0">
-                <div class="card-body">
-                    <h5 class="card-title">{{ pauta.titulo }}</h5>
-                    <p class="card-text text-muted">{{ pauta.descricao }}</p>
-                    <p class="small text-primary">Encerra em: {{ pauta.data_fim|date:"d/m/Y H:i" }}</p>
-                    
-                    {% if pauta.ja_votou %}
-                        <div class="alert alert-success p-2 text-center">✅ Seu voto foi registrado! Os resultados serão exibidos após o encerramento.</div>
-                    {% else %}
-                        <form id="form-votar-{{ pauta.id }}">
-                            {% csrf_token %}
-                            <div class="mb-3">
-                                <label class="form-label">Selecione uma opção:</label>
-                                <select name="opcao_id" class="form-select" required>
-                                    <option value="" disabled selected>Escolha...</option>
-                                    {% for opcao in pauta.opcoes.all %}
-                                        <option value="{{ opcao.id }}">{{ opcao.texto }}</option>
-                                    {% endfor %}
-                                </select>
-                            </div>
-                            <button type="button" class="btn btn-primary w-100" onclick="votar({{ pauta.id }})">Confirmar Voto</button>
-                        </form>
-                    {% endif %}
-                </div>
+<style>
+    .pauta-morador-header {
+        background: linear-gradient(135deg, #0f4c81 0%, #0284c7 100%);
+        color: #fff;
+        border-radius: 1rem;
+        padding: 1.25rem 1.5rem;
+    }
+    .pauta-morador-tabs {
+        gap: 0.5rem;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        padding-bottom: 0.25rem;
+        -webkit-overflow-scrolling: touch;
+    }
+    .pauta-morador-tabs .nav-link {
+        white-space: nowrap;
+        border-radius: 999px;
+        font-weight: 600;
+        font-size: 0.9rem;
+        color: #334155;
+        background-color: #ffffff;
+        border: 1px solid #dbe4f0;
+        padding: 0.5rem 1rem;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+    }
+    .pauta-morador-tabs .nav-link.active {
+        background-color: #0284c7;
+        border-color: #0284c7;
+        color: #ffffff;
+        box-shadow: 0 4px 12px rgba(2, 132, 199, 0.22);
+    }
+    .pauta-morador-tabs .nav-link.active .badge {
+        background-color: rgba(255, 255, 255, 0.24) !important;
+        color: #ffffff !important;
+    }
+    .pauta-morador-card {
+        border: 1px solid #e2e8f0;
+        border-radius: 1rem;
+        background: #ffffff;
+        transition: box-shadow 0.2s ease;
+    }
+    .pauta-morador-card:hover {
+        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08) !important;
+    }
+    .pauta-morador-countdown {
+        background: #f0f9ff;
+        border: 1px solid #bae6fd;
+        color: #0369a1;
+        border-radius: 0.75rem;
+        padding: 0.65rem 0.9rem;
+        font-size: 0.875rem;
+    }
+    .pauta-morador-countdown.encerrado {
+        background: #fef2f2;
+        border-color: #fecaca;
+        color: #b91c1c;
+    }
+    .pauta-morador-opcao {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.75rem 0.95rem;
+        border: 1.5px solid #e2e8f0;
+        border-radius: 0.75rem;
+        cursor: pointer;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+        margin-bottom: 0.55rem;
+        background-color: #ffffff;
+    }
+    .pauta-morador-opcao:hover {
+        border-color: #38bdf8;
+        background-color: #f8fafc;
+    }
+    .pauta-morador-opcao:has(input:checked) {
+        border-color: #0284c7;
+        background-color: #f0f9ff;
+    }
+    .pauta-morador-opcao input[type="radio"] {
+        width: 1.1rem;
+        height: 1.1rem;
+        accent-color: #0284c7;
+        flex-shrink: 0;
+    }
+    .pauta-morador-protocolo {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        letter-spacing: 0.04em;
+        background: #f8fafc;
+        border: 1px dashed #94a3b8;
+        border-radius: 0.75rem;
+        padding: 0.75rem 1rem;
+        color: #0f172a;
+        font-weight: 700;
+        word-break: break-all;
+    }
+    .pauta-morador-empty {
+        background: #ffffff;
+        border: 1px dashed #cbd5e1;
+        border-radius: 1rem;
+        padding: 2.25rem 1.25rem;
+        text-align: center;
+        color: #64748b;
+    }
+</style>
+
+<div id="pautas-morador-root" data-comprovante-abrir="{{ comprovante_abrir_id|default:'' }}">
+    <!-- Cabeçalho -->
+    <div class="pauta-morador-header shadow-sm mb-4">
+        <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
+            <div>
+                <h4 class="fw-bold mb-1">
+                    <i class="bi bi-ui-checks me-2"></i>Assembleias &amp; Votações
+                </h4>
+                <p class="mb-0 opacity-90 small">
+                    Participe das decisões do condomínio. Regra oficial: <strong>1 unidade = 1 voto</strong>.
+                </p>
             </div>
+            {% if morador.apartamento %}
+            <div class="align-self-start align-self-md-center">
+                <span class="badge bg-white text-primary px-3 py-2 rounded-pill fw-semibold">
+                    <i class="bi bi-building me-1"></i>
+                    {% if morador.bloco %}Bloco {{ morador.bloco }} · {% endif %}Apto {{ morador.apartamento }}
+                </span>
+            </div>
+            {% endif %}
         </div>
-        {% empty %}
-        <p class="text-muted">Nenhuma votação aberta no momento.</p>
-        {% endfor %}
     </div>
 
-    <!-- Pautas Encerradas -->
-    <h4 class="mt-5">Votações Encerradas</h4>
-    <div class="row">
-        {% for pauta in pautas_encerradas %}
-        <div class="col-md-6 mb-3">
-            <div class="card shadow-sm border-0 bg-light">
-                <div class="card-body">
-                    <h5 class="card-title">{{ pauta.titulo }}</h5>
-                    <p class="card-text text-muted">{{ pauta.descricao }}</p>
-                    <hr>
-                    <h6 class="mb-3" style="color: #475569; font-weight: 600;">Resultados Finais:</h6>
-                    <ul class="list-group mb-3 shadow-sm" style="border-radius: 10px; overflow: hidden;">
-                        {% for res in pauta.resultados %}
-                        <li class="list-group-item d-flex justify-content-between align-items-center voto-item" data-texto="{{ res.texto|lower }}" data-votos="{{ res.votos }}">
-                            <span style="font-weight: 600; color: #475569;">{{ res.texto }}</span>
-                            <span class="badge rounded-pill badge-voto" style="font-size: 0.95rem; padding: 0.5em 0.8em;">{{ res.votos }} voto(s)</span>
-                        </li>
-                        {% endfor %}
-                    </ul>
-                    <p class="text-center fw-bold mt-3 p-3 rounded" style="background-color: #f8fafc; color: #334155; font-size: 1.1rem; border: 1px solid #e2e8f0;">
-                        Total de Votantes: <span class="total-votantes" style="color: #0284c7; font-size: 1.3rem;">0</span>
-                    </p>
+    <!-- Abas de Status -->
+    <ul class="nav nav-pills pauta-morador-tabs mb-4" id="pautasMoradorTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button
+                class="nav-link {% if aba_inicial == 'pendentes' %}active{% endif %}"
+                id="tab-pendentes"
+                data-bs-toggle="pill"
+                data-bs-target="#pane-pendentes"
+                type="button"
+                role="tab"
+                aria-controls="pane-pendentes"
+                aria-selected="{% if aba_inicial == 'pendentes' %}true{% else %}false{% endif %}"
+            >
+                <i class="bi bi-hourglass-split"></i>
+                <span>Pendentes</span>
+                <span class="badge rounded-pill {% if contadores_status.pendentes > 0 %}bg-danger{% else %}bg-secondary{% endif %}">
+                    {{ contadores_status.pendentes }}
+                </span>
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button
+                class="nav-link {% if aba_inicial == 'votadas' %}active{% endif %}"
+                id="tab-votadas"
+                data-bs-toggle="pill"
+                data-bs-target="#pane-votadas"
+                type="button"
+                role="tab"
+                aria-controls="pane-votadas"
+                aria-selected="{% if aba_inicial == 'votadas' %}true{% else %}false{% endif %}"
+            >
+                <i class="bi bi-patch-check"></i>
+                <span>Já Votadas</span>
+                <span class="badge rounded-pill bg-success">{{ contadores_status.votadas }}</span>
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button
+                class="nav-link {% if aba_inicial == 'encerradas' %}active{% endif %}"
+                id="tab-encerradas"
+                data-bs-toggle="pill"
+                data-bs-target="#pane-encerradas"
+                type="button"
+                role="tab"
+                aria-controls="pane-encerradas"
+                aria-selected="{% if aba_inicial == 'encerradas' %}true{% else %}false{% endif %}"
+            >
+                <i class="bi bi-bar-chart-line"></i>
+                <span>Encerradas</span>
+                <span class="badge rounded-pill bg-secondary">{{ contadores_status.encerradas }}</span>
+            </button>
+        </li>
+        {% if contadores_status.agendadas > 0 %}
+        <li class="nav-item" role="presentation">
+            <button
+                class="nav-link {% if aba_inicial == 'agendadas' %}active{% endif %}"
+                id="tab-agendadas"
+                data-bs-toggle="pill"
+                data-bs-target="#pane-agendadas"
+                type="button"
+                role="tab"
+                aria-controls="pane-agendadas"
+                aria-selected="{% if aba_inicial == 'agendadas' %}true{% else %}false{% endif %}"
+            >
+                <i class="bi bi-calendar-event"></i>
+                <span>Agendadas</span>
+                <span class="badge rounded-pill bg-info text-dark">{{ contadores_status.agendadas }}</span>
+            </button>
+        </li>
+        {% endif %}
+    </ul>
+
+    <div class="tab-content" id="pautasMoradorTabContent">
+        <!-- ABA: PENDENTES -->
+        <div
+            class="tab-pane fade {% if aba_inicial == 'pendentes' %}show active{% endif %}"
+            id="pane-pendentes"
+            role="tabpanel"
+            aria-labelledby="tab-pendentes"
+        >
+            <div class="row g-3">
+                {% for pauta in pautas_pendentes %}
+                <div class="col-12 col-lg-6">
+                    <div class="card pauta-morador-card shadow-sm h-100">
+                        <div class="card-body d-flex flex-column p-4">
+                            <div class="d-flex flex-wrap gap-2 mb-2">
+                                <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">
+                                    <i class="bi bi-broadcast me-1"></i>Em andamento
+                                </span>
+                                {% if pauta.voto_secreto %}
+                                <span class="badge bg-dark-subtle text-dark border rounded-pill">
+                                    <i class="bi bi-shield-lock-fill me-1"></i>Voto Secreto
+                                </span>
+                                {% else %}
+                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill">
+                                    <i class="bi bi-eye-fill me-1"></i>Voto Aberto
+                                </span>
+                                {% endif %}
+                                <span class="badge bg-light text-secondary border rounded-pill">
+                                    <i class="bi bi-people me-1"></i>
+                                    {% if pauta.abrangencia == 'GERAL' %}Geral{% elif pauta.abrangencia == 'BLOCO' %}Bloco {{ pauta.bloco_alvo }}{% else %}Lista Selecionada{% endif %}
+                                </span>
+                            </div>
+
+                            <h5 class="card-title fw-bold text-dark mb-2">{{ pauta.titulo }}</h5>
+                            <p class="card-text text-muted small mb-3">{{ pauta.descricao|linebreaksbr }}</p>
+
+                            <div class="pauta-morador-countdown mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                <span>
+                                    <i class="bi bi-clock me-1"></i>Encerra em <strong>{{ pauta.data_fim|date:"d/m/Y H:i" }}</strong>
+                                </span>
+                                <span
+                                    class="countdown-pauta fw-bold"
+                                    data-fim-iso="{{ pauta.data_fim_iso }}"
+                                    data-pauta-id="{{ pauta.id }}"
+                                >Calculando...</span>
+                            </div>
+
+                            <form
+                                method="post"
+                                action="{% url 'morador_votar_pauta' pauta.id %}"
+                                class="form-votar-pauta mt-auto"
+                                data-pauta-id="{{ pauta.id }}"
+                                data-pauta-titulo="{{ pauta.titulo }}"
+                                data-voto-secreto="{% if pauta.voto_secreto %}1{% else %}0{% endif %}"
+                            >
+                                {% csrf_token %}
+                                <fieldset class="mb-3">
+                                    <legend class="form-label fw-semibold small text-secondary mb-2">
+                                        Escolha sua opção de voto:
+                                    </legend>
+                                    {% for opcao in pauta.opcoes.all %}
+                                    <label class="pauta-morador-opcao" for="opcao-{{ pauta.id }}-{{ opcao.id }}">
+                                        <input
+                                            type="radio"
+                                            id="opcao-{{ pauta.id }}-{{ opcao.id }}"
+                                            name="opcao_id"
+                                            value="{{ opcao.id }}"
+                                            data-opcao-texto="{{ opcao.texto }}"
+                                            required
+                                        >
+                                        <span class="fw-medium text-dark">{{ opcao.texto }}</span>
+                                    </label>
+                                    {% endfor %}
+                                </fieldset>
+                                <button
+                                    type="submit"
+                                    class="btn btn-primary w-100 rounded-3 fw-semibold py-2 btn-votar-submit"
+                                    data-pauta-id="{{ pauta.id }}"
+                                >
+                                    <i class="bi bi-check2-circle me-1"></i>Confirmar Voto
+                                </button>
+                            </form>
+                        </div>
+                    </div>
                 </div>
+                {% empty %}
+                <div class="col-12">
+                    <div class="pauta-morador-empty">
+                        <i class="bi bi-check-circle fs-1 text-success d-block mb-2"></i>
+                        <h6 class="fw-bold text-dark mb-1">Nenhuma votação pendente</h6>
+                        <p class="small mb-0">Sua unidade está em dia com todas as pautas abertas no momento.</p>
+                    </div>
+                </div>
+                {% endfor %}
             </div>
         </div>
-        {% empty %}
-        <p class="text-muted">Nenhuma votação encerrada.</p>
-        {% endfor %}
+
+        <!-- ABA: JÁ VOTADAS -->
+        <div
+            class="tab-pane fade {% if aba_inicial == 'votadas' %}show active{% endif %}"
+            id="pane-votadas"
+            role="tabpanel"
+            aria-labelledby="tab-votadas"
+        >
+            <div class="row g-3">
+                {% for pauta in pautas_votadas %}
+                <div class="col-12 col-lg-6">
+                    <div class="card pauta-morador-card shadow-sm h-100">
+                        <div class="card-body d-flex flex-column p-4">
+                            <div class="d-flex flex-wrap gap-2 mb-2">
+                                <span class="badge bg-success text-white rounded-pill">
+                                    <i class="bi bi-check-circle-fill me-1"></i>Voto Registrado
+                                </span>
+                                {% if pauta.voto_secreto %}
+                                <span class="badge bg-dark-subtle text-dark border rounded-pill">
+                                    <i class="bi bi-shield-lock-fill me-1"></i>Voto Secreto
+                                </span>
+                                {% else %}
+                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill">
+                                    <i class="bi bi-eye-fill me-1"></i>Voto Aberto
+                                </span>
+                                {% endif %}
+                                <span class="badge bg-light text-secondary border rounded-pill">
+                                    <i class="bi bi-people me-1"></i>
+                                    {% if pauta.abrangencia == 'GERAL' %}Geral{% elif pauta.abrangencia == 'BLOCO' %}Bloco {{ pauta.bloco_alvo }}{% else %}Lista Selecionada{% endif %}
+                                </span>
+                            </div>
+
+                            <h5 class="card-title fw-bold text-dark mb-2">{{ pauta.titulo }}</h5>
+                            <p class="card-text text-muted small mb-3">{{ pauta.descricao|linebreaksbr }}</p>
+
+                            <div class="pauta-morador-countdown mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                <span>
+                                    <i class="bi bi-clock me-1"></i>Encerra em <strong>{{ pauta.data_fim|date:"d/m/Y H:i" }}</strong>
+                                </span>
+                                <span
+                                    class="countdown-pauta fw-bold"
+                                    data-fim-iso="{{ pauta.data_fim_iso }}"
+                                    data-pauta-id="{{ pauta.id }}"
+                                >Calculando...</span>
+                            </div>
+
+                            <div class="alert alert-success border-0 bg-success-subtle text-success-emphasis small rounded-3 mb-3">
+                                <i class="bi bi-info-circle-fill me-1"></i>
+                                O voto da sua unidade já foi computado. O resultado consolidado ficará disponível automaticamente após o encerramento da pauta.
+                            </div>
+
+                            <div class="mt-auto d-flex flex-wrap align-items-center justify-content-between gap-2 pt-2 border-top">
+                                <span class="small text-muted">
+                                    Protocolo: <code class="text-dark fw-semibold">{{ pauta.comprovante_protocolo }}</code>
+                                </span>
+                                <button
+                                    type="button"
+                                    class="btn btn-outline-primary btn-sm rounded-pill px-3 fw-semibold btn-ver-comprovante"
+                                    data-comprovante-pauta="{{ pauta.id }}"
+                                >
+                                    <i class="bi bi-receipt-cutoff me-1"></i>Ver Comprovante
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                {% empty %}
+                <div class="col-12">
+                    <div class="pauta-morador-empty">
+                        <i class="bi bi-inbox fs-1 text-secondary d-block mb-2"></i>
+                        <h6 class="fw-bold text-dark mb-1">Nenhuma pauta em andamento já votada</h6>
+                        <p class="small mb-0">Quando sua unidade registrar um voto em uma pauta ativa, ela aparecerá aqui com o comprovante.</p>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <!-- ABA: ENCERRADAS -->
+        <div
+            class="tab-pane fade {% if aba_inicial == 'encerradas' %}show active{% endif %}"
+            id="pane-encerradas"
+            role="tabpanel"
+            aria-labelledby="tab-encerradas"
+        >
+            <div class="row g-3">
+                {% for pauta in pautas_encerradas %}
+                <div class="col-12 col-lg-6">
+                    <div class="card pauta-morador-card shadow-sm h-100">
+                        <div class="card-body d-flex flex-column p-4">
+                            <div class="d-flex flex-wrap gap-2 mb-2">
+                                <span class="badge bg-secondary rounded-pill">
+                                    <i class="bi bi-lock-fill me-1"></i>Encerrada
+                                </span>
+                                {% if pauta.ja_votou %}
+                                <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">
+                                    <i class="bi bi-check-circle-fill me-1"></i>Sua unidade participou
+                                </span>
+                                {% else %}
+                                <span class="badge bg-light text-muted border rounded-pill">
+                                    <i class="bi bi-dash-circle me-1"></i>Sua unidade não votou
+                                </span>
+                                {% endif %}
+                                {% if pauta.voto_secreto %}
+                                <span class="badge bg-dark-subtle text-dark border rounded-pill">
+                                    <i class="bi bi-shield-lock-fill me-1"></i>Secreta
+                                </span>
+                                {% else %}
+                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill">
+                                    <i class="bi bi-eye-fill me-1"></i>Aberta
+                                </span>
+                                {% endif %}
+                            </div>
+
+                            <h5 class="card-title fw-bold text-dark mb-1">{{ pauta.titulo }}</h5>
+                            <p class="text-muted small mb-2">
+                                <i class="bi bi-calendar-check me-1"></i>Encerrada em {{ pauta.data_fim|date:"d/m/Y às H:i" }}
+                            </p>
+                            <p class="card-text text-muted small mb-3">{{ pauta.descricao|linebreaksbr }}</p>
+
+                            {% if pauta.resumo_apuracao %}
+                            <div class="bg-light border rounded-3 p-3 mb-3">
+                                {% if pauta.resumo_apuracao.resultado_tipo == 'VENCEDORA_UNICA' %}
+                                <div class="d-flex align-items-center gap-2 text-success fw-bold small mb-2">
+                                    <i class="bi bi-trophy-fill"></i>
+                                    <span>
+                                        Opção vencedora: {{ pauta.resumo_apuracao.opcoes_vencedoras.0.texto }}
+                                        ({{ pauta.resumo_apuracao.opcoes_vencedoras.0.percentual }}%)
+                                    </span>
+                                </div>
+                                {% elif pauta.resumo_apuracao.resultado_tipo == 'EMPATE' %}
+                                <div class="d-flex align-items-center gap-2 text-warning-emphasis fw-bold small mb-2">
+                                    <i class="bi bi-scales"></i>
+                                    <span>
+                                        Empate:
+                                        {% for op_v in pauta.resumo_apuracao.opcoes_vencedoras %}{{ op_v.texto }}{% if not forloop.last %} / {% endif %}{% endfor %}
+                                    </span>
+                                </div>
+                                {% else %}
+                                <div class="d-flex align-items-center gap-2 text-muted fw-semibold small mb-2">
+                                    <i class="bi bi-info-circle"></i>
+                                    <span>Nenhum voto registrado nesta pauta.</span>
+                                </div>
+                                {% endif %}
+
+                                <div class="d-flex justify-content-between small text-secondary mb-1">
+                                    <span>Quórum: {{ pauta.resumo_apuracao.quorum.total_votantes }} de {{ pauta.resumo_apuracao.quorum.total_elegiveis }} unidade(s)</span>
+                                    <strong>{{ pauta.resumo_apuracao.quorum.percentual }}%</strong>
+                                </div>
+                                <div class="progress" style="height: 7px;">
+                                    <div
+                                        class="progress-bar bg-primary"
+                                        role="progressbar"
+                                        style="width: {{ pauta.resumo_apuracao.quorum.percentual_barra|stringformat:'g' }}%;"
+                                        aria-valuenow="{{ pauta.resumo_apuracao.quorum.percentual_barra|stringformat:'g' }}"
+                                        aria-valuemin="0"
+                                        aria-valuemax="100"
+                                    ></div>
+                                </div>
+                            </div>
+                            {% endif %}
+
+                            <div class="mt-auto d-flex flex-wrap gap-2 pt-2 border-top">
+                                <button
+                                    type="button"
+                                    class="btn btn-primary btn-sm rounded-pill px-3 fw-semibold btn-ver-resultado"
+                                    data-resultado-pauta="{{ pauta.id }}"
+                                >
+                                    <i class="bi bi-bar-chart-fill me-1"></i>Ver Resultado Final
+                                </button>
+                                {% if pauta.ja_votou %}
+                                <button
+                                    type="button"
+                                    class="btn btn-outline-primary btn-sm rounded-pill px-3 fw-semibold btn-ver-comprovante"
+                                    data-comprovante-pauta="{{ pauta.id }}"
+                                >
+                                    <i class="bi bi-receipt-cutoff me-1"></i>Ver Comprovante
+                                </button>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                {% empty %}
+                <div class="col-12">
+                    <div class="pauta-morador-empty">
+                        <i class="bi bi-archive fs-1 text-secondary d-block mb-2"></i>
+                        <h6 class="fw-bold text-dark mb-1">Nenhuma votação encerrada</h6>
+                        <p class="small mb-0">Os resultados consolidados das assembleias finalizadas ficarão disponíveis aqui.</p>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <!-- ABA: AGENDADAS (exibida apenas se houver) -->
+        {% if contadores_status.agendadas > 0 %}
+        <div
+            class="tab-pane fade {% if aba_inicial == 'agendadas' %}show active{% endif %}"
+            id="pane-agendadas"
+            role="tabpanel"
+            aria-labelledby="tab-agendadas"
+        >
+            <div class="row g-3">
+                {% for pauta in pautas_agendadas %}
+                <div class="col-12 col-lg-6">
+                    <div class="card pauta-morador-card shadow-sm h-100">
+                        <div class="card-body d-flex flex-column p-4">
+                            <div class="d-flex flex-wrap gap-2 mb-2">
+                                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle rounded-pill">
+                                    <i class="bi bi-calendar-event me-1"></i>Agendada
+                                </span>
+                                {% if pauta.voto_secreto %}
+                                <span class="badge bg-dark-subtle text-dark border rounded-pill">
+                                    <i class="bi bi-shield-lock-fill me-1"></i>Voto Secreto
+                                </span>
+                                {% else %}
+                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill">
+                                    <i class="bi bi-eye-fill me-1"></i>Voto Aberto
+                                </span>
+                                {% endif %}
+                                <span class="badge bg-light text-secondary border rounded-pill">
+                                    <i class="bi bi-people me-1"></i>
+                                    {% if pauta.abrangencia == 'GERAL' %}Geral{% elif pauta.abrangencia == 'BLOCO' %}Bloco {{ pauta.bloco_alvo }}{% else %}Lista Selecionada{% endif %}
+                                </span>
+                            </div>
+
+                            <h5 class="card-title fw-bold text-dark mb-2">{{ pauta.titulo }}</h5>
+                            <p class="card-text text-muted small mb-3">{{ pauta.descricao|linebreaksbr }}</p>
+
+                            <div class="alert alert-info border-0 bg-info-subtle text-info-emphasis small rounded-3 mt-auto mb-0">
+                                <i class="bi bi-clock-history me-1"></i>
+                                A votação abrirá em <strong>{{ pauta.data_inicio|date:"d/m/Y às H:i" }}</strong>
+                                e encerrará em <strong>{{ pauta.data_fim|date:"d/m/Y às H:i" }}</strong>.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
     </div>
+</div>
+
+<!-- MODAL: CONFIRMAR VOTO -->
+<div class="modal fade" id="modalConfirmarVoto" tabindex="-1" aria-labelledby="modalConfirmarVotoLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header border-bottom-0 pb-0">
+                <h5 class="modal-title fw-bold text-dark" id="modalConfirmarVotoLabel">
+                    <i class="bi bi-shield-check text-primary me-2"></i>Confirmar registro do voto
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body pt-3">
+                <p class="small text-muted mb-2">Revise sua escolha antes de confirmar:</p>
+                <div class="bg-light border rounded-3 p-3 mb-3">
+                    <div class="small text-secondary mb-1">Pauta</div>
+                    <div class="fw-bold text-dark mb-2" id="confirmar-voto-pauta"></div>
+                    <div class="small text-secondary mb-1">Opção selecionada</div>
+                    <div class="fw-bold text-primary fs-6" id="confirmar-voto-opcao"></div>
+                </div>
+                <div class="alert alert-warning border-0 bg-warning-subtle text-warning-emphasis small rounded-3 mb-0">
+                    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                    O voto é <strong>único por unidade (1 apto = 1 voto)</strong> e <strong>definitivo</strong> após a confirmação.
+                </div>
+            </div>
+            <div class="modal-footer border-top-0 pt-0">
+                <button type="button" class="btn btn-light rounded-pill px-3" data-bs-dismiss="modal">Voltar</button>
+                <button type="button" class="btn btn-primary rounded-pill px-4 fw-semibold" id="btnConfirmarEnvioVoto">
+                    <i class="bi bi-check2-circle me-1"></i>Confirmar e Votar
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL: COMPROVANTE DE VOTO -->
+<div class="modal fade" id="modalComprovanteVoto" tabindex="-1" aria-labelledby="modalComprovanteVotoLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header bg-primary text-white rounded-top-4">
+                <div>
+                    <h5 class="modal-title fw-bold mb-0" id="modalComprovanteVotoLabel">
+                        <i class="bi bi-patch-check-fill me-2"></i>Comprovante de Voto
+                    </h5>
+                    <div class="small opacity-75" id="comp-condominio"></div>
+                </div>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="mb-3">
+                    <div class="small text-muted mb-1">Código de Protocolo</div>
+                    <div class="pauta-morador-protocolo d-flex align-items-center justify-content-between gap-2">
+                        <span id="comp-protocolo"></span>
+                        <button
+                            type="button"
+                            class="btn btn-sm btn-outline-primary rounded-pill px-3 flex-shrink-0"
+                            id="btnCopiarProtocolo"
+                        >
+                            <i class="bi bi-clipboard me-1"></i><span id="btnCopiarProtocoloTexto">Copiar protocolo</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="list-group list-group-flush border rounded-3 mb-3">
+                    <div class="list-group-item">
+                        <div class="small text-muted">Pauta</div>
+                        <div class="fw-bold text-dark" id="comp-pauta-titulo"></div>
+                    </div>
+                    <div class="list-group-item d-flex justify-content-between align-items-center">
+                        <span class="small text-muted">Unidade</span>
+                        <span class="fw-semibold text-dark" id="comp-unidade"></span>
+                    </div>
+                    <div class="list-group-item d-flex justify-content-between align-items-center">
+                        <span class="small text-muted">Registrado em</span>
+                        <span class="fw-semibold text-dark" id="comp-data-voto"></span>
+                    </div>
+                    <div class="list-group-item d-flex justify-content-between align-items-center">
+                        <span class="small text-muted">Modalidade</span>
+                        <span class="badge rounded-pill" id="comp-modalidade"></span>
+                    </div>
+                    <div class="list-group-item d-none" id="comp-bloco-opcao">
+                        <div class="small text-muted">Opção registrada</div>
+                        <div class="fw-bold text-primary" id="comp-opcao-texto"></div>
+                    </div>
+                </div>
+
+                <div class="alert alert-secondary border-0 small rounded-3 mb-0 d-none" id="comp-aviso-sigilo">
+                    <i class="bi bi-shield-lock-fill me-1"></i>
+                    <strong>Votação Secreta:</strong> para preservar o sigilo garantido pela assembleia, a opção escolhida não é exibida neste comprovante.
+                </div>
+            </div>
+            <div class="modal-footer border-top-0 pt-0">
+                <button type="button" class="btn btn-primary rounded-pill px-4 fw-semibold" data-bs-dismiss="modal">Fechar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL: RESULTADO FINAL (APENAS PAUTAS ENCERRADAS) -->
+<div class="modal fade" id="modalResultadoFinal" tabindex="-1" aria-labelledby="modalResultadoFinalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header border-bottom">
+                <div>
+                    <h5 class="modal-title fw-bold text-dark mb-0" id="modalResultadoFinalLabel">
+                        <i class="bi bi-bar-chart-line-fill text-primary me-2"></i>Resultado Final da Votação
+                    </h5>
+                    <div class="small text-muted" id="res-subtitulo"></div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body p-4">
+                <h6 class="fw-bold text-dark mb-3" id="res-pauta-titulo"></h6>
+
+                <div class="alert rounded-3 fw-semibold small mb-3" id="res-destaque-banner"></div>
+
+                <!-- Quórum -->
+                <div class="bg-light border rounded-3 p-3 mb-4">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <span class="fw-semibold text-dark small">
+                            <i class="bi bi-people-fill text-primary me-1"></i>Quórum de Participação
+                        </span>
+                        <span class="badge bg-primary rounded-pill" id="res-quorum-badge"></span>
+                    </div>
+                    <div class="progress mb-2" style="height: 10px;">
+                        <div class="progress-bar bg-primary" id="res-quorum-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100"></div>
+                    </div>
+                    <div class="d-flex flex-wrap justify-content-between small text-muted gap-2">
+                        <span id="res-quorum-votantes"></span>
+                        <span id="res-quorum-abstencoes"></span>
+                    </div>
+                </div>
+
+                <!-- Apuração por opção -->
+                <h6 class="fw-bold text-secondary small text-uppercase mb-3">Apuração Consolidada</h6>
+                <div id="res-opcoes-lista" class="d-flex flex-column gap-3"></div>
+
+                <p class="small text-muted mt-4 mb-0">
+                    <i class="bi bi-info-circle me-1"></i>
+                    Resultado consolidado por unidade (1 apto = 1 voto). Votos individuais de outras unidades não são exibidos nesta tela.
+                </p>
+            </div>
+            <div class="modal-footer border-top-0 pt-0">
+                <button type="button" class="btn btn-primary rounded-pill px-4 fw-semibold" data-bs-dismiss="modal">Fechar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{{ comprovantes_data|json_script:"morador-comprovantes-data" }}
+{{ resultados_data|json_script:"morador-resultados-data" }}
 
 <script>
-function votar(pautaId) {
-    const form = document.getElementById(`form-votar-${pautaId}`);
-    const formData = new FormData(form);
-    
-    fetch(`/morador/pautas/${pautaId}/votar/`, {
-        method: 'POST',
-        body: formData,
-        headers: {
-            'X-CSRFToken': formData.get('csrfmiddlewaretoken')
+document.addEventListener('DOMContentLoaded', function () {
+    function lerJsonScript(elementId) {
+        const el = document.getElementById(elementId);
+        if (!el) return {};
+        try {
+            return JSON.parse(el.textContent || '{}');
+        } catch (err) {
+            return {};
         }
-    })
-    .then(response => response.json())
-    .then(data => {
-        if(data.success) {
-            alert(data.message);
-            location.reload();
-        } else {
-            alert(data.error);
-        }
-    })
-    .catch(err => alert("Erro de conexão."));
-}
+    }
 
-document.addEventListener('DOMContentLoaded', function() {
-    document.querySelectorAll('.card-body').forEach(card => {
-        let total = 0;
-        let temVotos = false;
-        
-        card.querySelectorAll('.voto-item').forEach(item => {
-            temVotos = true;
-            const texto = item.getAttribute('data-texto') || '';
-            const votos = parseInt(item.getAttribute('data-votos')) || 0;
-            total += votos;
-            
-            let cor = 'rgba(107, 114, 128, 0.85)'; // Cinza
-            if (texto.includes('reprovar') || texto.includes('não') || texto.includes('nao') || texto.includes('contra') || texto.includes('rejeitar') || texto.includes('discordar')) {
-                cor = 'rgba(239, 68, 68, 0.85)'; // Vermelho
-            } else if (texto.includes('aprovar') || texto.includes('sim') || texto.includes('favor') || texto.includes('concordar') || texto.includes('aceitar')) {
-                cor = 'rgba(59, 130, 246, 0.85)'; // Azul
-            }
-            
-            item.style.borderLeft = `5px solid ${cor}`;
-            item.querySelector('.badge-voto').style.backgroundColor = cor;
-            item.querySelector('.badge-voto').style.color = '#fff';
-        });
-        
-        const totalSpan = card.querySelector('.total-votantes');
-        if(totalSpan && temVotos) {
-            totalSpan.textContent = total;
+    const comprovantesData = lerJsonScript('morador-comprovantes-data');
+    const resultadosData = lerJsonScript('morador-resultados-data');
+    const rootEl = document.getElementById('pautas-morador-root');
+
+    // --------------------------------------------------------
+    // 1. CONTADOR REGRESSIVO EM TEMPO REAL (apenas .textContent)
+    // --------------------------------------------------------
+    const countdownNodes = Array.from(document.querySelectorAll('.countdown-pauta[data-fim-iso]'));
+
+    function formatarRestante(ms) {
+        const totalSeg = Math.max(0, Math.floor(ms / 1000));
+        const dias = Math.floor(totalSeg / 86400);
+        const horas = Math.floor((totalSeg % 86400) / 3600);
+        const minutos = Math.floor((totalSeg % 3600) / 60);
+        const segundos = totalSeg % 60;
+        const pad = function (n) { return String(n).padStart(2, '0'); };
+        if (dias > 0) {
+            return dias + 'd ' + pad(horas) + 'h ' + pad(minutos) + 'm ' + pad(segundos) + 's';
         }
+        return pad(horas) + 'h ' + pad(minutos) + 'm ' + pad(segundos) + 's';
+    }
+
+    let countdownTimer = null;
+
+    function atualizarContadores() {
+        const agoraMs = Date.now();
+        let ativos = 0;
+
+        countdownNodes.forEach(function (node) {
+            if (node.dataset.encerrado === '1') {
+                return;
+            }
+            const fimMs = Date.parse(node.getAttribute('data-fim-iso') || '');
+            if (Number.isNaN(fimMs)) {
+                node.textContent = '';
+                node.dataset.encerrado = '1';
+                return;
+            }
+            const diff = fimMs - agoraMs;
+            if (diff <= 0) {
+                node.textContent = 'Prazo encerrado — atualize a página';
+                node.dataset.encerrado = '1';
+                const box = node.closest('.pauta-morador-countdown');
+                if (box) {
+                    box.classList.add('encerrado');
+                }
+                const pautaId = node.getAttribute('data-pauta-id');
+                if (pautaId) {
+                    const submitBtn = document.querySelector('.btn-votar-submit[data-pauta-id="' + pautaId + '"]');
+                    if (submitBtn) {
+                        submitBtn.disabled = true;
+                        submitBtn.textContent = 'Prazo encerrado';
+                    }
+                }
+            } else {
+                node.textContent = 'Restam ' + formatarRestante(diff);
+                ativos += 1;
+            }
+        });
+
+        if (ativos === 0 && countdownTimer !== null) {
+            window.clearInterval(countdownTimer);
+            countdownTimer = null;
+        }
+    }
+
+    if (countdownNodes.length > 0) {
+        atualizarContadores();
+        if (countdownNodes.some(function (n) { return n.dataset.encerrado !== '1'; })) {
+            countdownTimer = window.setInterval(atualizarContadores, 1000);
+        }
+    }
+
+    // --------------------------------------------------------
+    // 2. CONFIRMAÇÃO EXPLÍCITA ANTES DE ENVIAR VOTO
+    // --------------------------------------------------------
+    const modalConfirmarEl = document.getElementById('modalConfirmarVoto');
+    const modalConfirmar = modalConfirmarEl ? new bootstrap.Modal(modalConfirmarEl) : null;
+    const confirmarPautaEl = document.getElementById('confirmar-voto-pauta');
+    const confirmarOpcaoEl = document.getElementById('confirmar-voto-opcao');
+    const btnConfirmarEnvio = document.getElementById('btnConfirmarEnvioVoto');
+    let formPendenteEnvio = null;
+
+    document.querySelectorAll('.form-votar-pauta').forEach(function (form) {
+        form.addEventListener('submit', function (event) {
+            if (form.dataset.confirmado === '1') {
+                return;
+            }
+            event.preventDefault();
+            const selecionada = form.querySelector('input[name="opcao_id"]:checked');
+            if (!selecionada) {
+                form.reportValidity();
+                return;
+            }
+            formPendenteEnvio = form;
+            if (confirmarPautaEl) {
+                confirmarPautaEl.textContent = form.getAttribute('data-pauta-titulo') || '';
+            }
+            if (confirmarOpcaoEl) {
+                confirmarOpcaoEl.textContent = selecionada.getAttribute('data-opcao-texto') || '';
+            }
+            if (btnConfirmarEnvio) {
+                btnConfirmarEnvio.disabled = false;
+            }
+            if (modalConfirmar) {
+                modalConfirmar.show();
+            } else {
+                form.dataset.confirmado = '1';
+                form.submit();
+            }
+        });
+    });
+
+    if (btnConfirmarEnvio) {
+        btnConfirmarEnvio.addEventListener('click', function () {
+            if (!formPendenteEnvio) {
+                return;
+            }
+            btnConfirmarEnvio.disabled = true;
+            formPendenteEnvio.dataset.confirmado = '1';
+            formPendenteEnvio.submit();
+        });
+    }
+
+    // --------------------------------------------------------
+    // 3. MODAL COMPROVANTE DE VOTO + COPIAR PROTOCOLO
+    // --------------------------------------------------------
+    const modalComprovanteEl = document.getElementById('modalComprovanteVoto');
+    const modalComprovante = modalComprovanteEl ? new bootstrap.Modal(modalComprovanteEl) : null;
+    const btnCopiar = document.getElementById('btnCopiarProtocolo');
+    const btnCopiarTexto = document.getElementById('btnCopiarProtocoloTexto');
+    let protocoloAtual = '';
+    let copiarResetTimeout = null;
+
+    function abrirModalComprovante(pautaId) {
+        const comp = comprovantesData[String(pautaId)];
+        if (!comp || !modalComprovante) {
+            return;
+        }
+        protocoloAtual = comp.protocolo || '';
+
+        document.getElementById('comp-condominio').textContent = comp.condominio_nome || '';
+        document.getElementById('comp-protocolo').textContent = protocoloAtual;
+        document.getElementById('comp-pauta-titulo').textContent = comp.pauta_titulo || '';
+        document.getElementById('comp-unidade').textContent = comp.unidade_label || '';
+        document.getElementById('comp-data-voto').textContent = comp.data_voto_formatada || '';
+
+        const badgeMod = document.getElementById('comp-modalidade');
+        badgeMod.textContent = comp.modalidade_label || '';
+        badgeMod.className = comp.voto_secreto
+            ? 'badge rounded-pill bg-dark'
+            : 'badge rounded-pill bg-primary';
+
+        const blocoOpcao = document.getElementById('comp-bloco-opcao');
+        const textoOpcao = document.getElementById('comp-opcao-texto');
+        const avisoSigilo = document.getElementById('comp-aviso-sigilo');
+
+        if (comp.voto_secreto) {
+            textoOpcao.textContent = '';
+            blocoOpcao.classList.add('d-none');
+            avisoSigilo.classList.remove('d-none');
+        } else {
+            textoOpcao.textContent = comp.opcao_texto || '';
+            blocoOpcao.classList.remove('d-none');
+            avisoSigilo.classList.add('d-none');
+        }
+
+        if (btnCopiarTexto) {
+            btnCopiarTexto.textContent = 'Copiar protocolo';
+        }
+        modalComprovante.show();
+    }
+
+    document.querySelectorAll('.btn-ver-comprovante').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            const pautaId = btn.getAttribute('data-comprovante-pauta');
+            if (pautaId) {
+                abrirModalComprovante(pautaId);
+            }
+        });
+    });
+
+    function mostrarFeedbackCopiado() {
+        if (!btnCopiarTexto) {
+            return;
+        }
+        btnCopiarTexto.textContent = 'Copiado!';
+        if (copiarResetTimeout !== null) {
+            window.clearTimeout(copiarResetTimeout);
+        }
+        copiarResetTimeout = window.setTimeout(function () {
+            btnCopiarTexto.textContent = 'Copiar protocolo';
+            copiarResetTimeout = null;
+        }, 2000);
+    }
+
+    function copiarTextoComFallback(texto) {
+        if (!texto) {
+            return;
+        }
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(texto).then(mostrarFeedbackCopiado).catch(function () {
+                copiarViaTextarea(texto);
+            });
+            return;
+        }
+        copiarViaTextarea(texto);
+    }
+
+    function copiarViaTextarea(texto) {
+        const area = document.createElement('textarea');
+        area.value = texto;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.left = '-9999px';
+        area.style.top = '0';
+        document.body.appendChild(area);
+        area.select();
+        try {
+            if (document.execCommand('copy')) {
+                mostrarFeedbackCopiado();
+            }
+        } catch (err) {
+            // Ambiente sem suporte a cópia programática
+        } finally {
+            document.body.removeChild(area);
+        }
+    }
+
+    if (btnCopiar) {
+        btnCopiar.addEventListener('click', function () {
+            copiarTextoComFallback(protocoloAtual);
+        });
+    }
+
+    // Auto-abertura segura pós-voto + limpeza do query param da URL
+    const comprovanteAbrirId = rootEl ? (rootEl.getAttribute('data-comprovante-abrir') || '').trim() : '';
+    if (comprovanteAbrirId && Object.prototype.hasOwnProperty.call(comprovantesData, comprovanteAbrirId)) {
+        abrirModalComprovante(comprovanteAbrirId);
+        if (window.history && typeof window.history.replaceState === 'function') {
+            window.history.replaceState(null, '', window.location.pathname);
+        }
+    }
+
+    // --------------------------------------------------------
+    // 4. MODAL RESULTADO FINAL (somente encerradas, DOM seguro)
+    // --------------------------------------------------------
+    const modalResultadoEl = document.getElementById('modalResultadoFinal');
+    const modalResultado = modalResultadoEl ? new bootstrap.Modal(modalResultadoEl) : null;
+
+    function abrirModalResultado(pautaId) {
+        const res = resultadosData[String(pautaId)];
+        if (!res || !modalResultado) {
+            return;
+        }
+
+        document.getElementById('res-pauta-titulo').textContent = res.pauta_titulo || '';
+        document.getElementById('res-subtitulo').textContent =
+            (res.condominio_nome || '') + ' · Encerrada em ' + (res.data_fim_formatada || '') +
+            ' · Modalidade ' + (res.modalidade_label || '');
+
+        const banner = document.getElementById('res-destaque-banner');
+        if (res.resultado_tipo === 'VENCEDORA_UNICA' && Array.isArray(res.opcoes_vencedoras) && res.opcoes_vencedoras.length > 0) {
+            const venc = res.opcoes_vencedoras[0];
+            banner.className = 'alert alert-success border-0 rounded-3 fw-semibold small mb-3';
+            banner.textContent = 'Opção vencedora: ' + venc.texto + ' (' + venc.votos + ' voto(s) — ' + venc.percentual + '%)';
+        } else if (res.resultado_tipo === 'EMPATE' && Array.isArray(res.opcoes_vencedoras)) {
+            const nomes = res.opcoes_vencedoras.map(function (o) { return o.texto; }).join(' / ');
+            banner.className = 'alert alert-warning border-0 rounded-3 fw-semibold small mb-3';
+            banner.textContent = 'Empate no topo da apuração: ' + nomes;
+        } else {
+            banner.className = 'alert alert-secondary border-0 rounded-3 fw-semibold small mb-3';
+            banner.textContent = 'Nenhum voto foi registrado durante o período desta pauta.';
+        }
+
+        const quorum = res.quorum || { total_votantes: 0, total_elegiveis: 0, percentual: 0, percentual_barra: 0 };
+        document.getElementById('res-quorum-badge').textContent = quorum.percentual + '% de participação';
+        const barraQuorum = document.getElementById('res-quorum-barra');
+        barraQuorum.style.width = quorum.percentual_barra + '%';
+        barraQuorum.setAttribute('aria-valuenow', String(quorum.percentual_barra));
+        document.getElementById('res-quorum-votantes').textContent =
+            quorum.total_votantes + ' de ' + quorum.total_elegiveis + ' unidade(s) votaram';
+        document.getElementById('res-quorum-abstencoes').textContent =
+            'Abstenções: ' + (res.abstencoes || 0) + ' unidade(s)';
+
+        const listaEl = document.getElementById('res-opcoes-lista');
+        listaEl.replaceChildren();
+
+        const opcoes = Array.isArray(res.opcoes_apuradas) ? res.opcoes_apuradas : [];
+        opcoes.forEach(function (op) {
+            const itemWrap = document.createElement('div');
+            itemWrap.className = op.eh_lider
+                ? 'border border-primary rounded-3 p-3 bg-primary-subtle bg-opacity-25'
+                : 'border rounded-3 p-3 bg-white';
+
+            const topo = document.createElement('div');
+            topo.className = 'd-flex flex-wrap justify-content-between align-items-center gap-2 mb-2';
+
+            const tituloWrap = document.createElement('div');
+            tituloWrap.className = 'd-flex align-items-center gap-2 flex-wrap';
+
+            const textoSpan = document.createElement('span');
+            textoSpan.className = 'fw-bold text-dark';
+            textoSpan.textContent = op.texto || '';
+            tituloWrap.appendChild(textoSpan);
+
+            if (op.eh_lider) {
+                const badgeLider = document.createElement('span');
+                badgeLider.className = res.resultado_tipo === 'EMPATE'
+                    ? 'badge bg-warning text-dark rounded-pill'
+                    : 'badge bg-success rounded-pill';
+                badgeLider.textContent = res.resultado_tipo === 'EMPATE' ? 'Empatada' : 'Mais votada';
+                tituloWrap.appendChild(badgeLider);
+            }
+
+            const numerosSpan = document.createElement('span');
+            numerosSpan.className = 'small fw-bold text-secondary';
+            numerosSpan.textContent = op.votos + ' voto(s) (' + op.percentual + '%)';
+
+            topo.appendChild(tituloWrap);
+            topo.appendChild(numerosSpan);
+
+            const progressWrap = document.createElement('div');
+            progressWrap.className = 'progress';
+            progressWrap.style.height = '10px';
+
+            const progressBar = document.createElement('div');
+            progressBar.className = op.eh_lider ? 'progress-bar bg-primary' : 'progress-bar bg-secondary';
+            progressBar.setAttribute('role', 'progressbar');
+            progressBar.style.width = op.percentual_barra + '%';
+            progressBar.setAttribute('aria-valuenow', String(op.percentual_barra));
+            progressBar.setAttribute('aria-valuemin', '0');
+            progressBar.setAttribute('aria-valuemax', '100');
+
+            progressWrap.appendChild(progressBar);
+            itemWrap.appendChild(topo);
+            itemWrap.appendChild(progressWrap);
+            listaEl.appendChild(itemWrap);
+        });
+
+        modalResultado.show();
+    }
+
+    document.querySelectorAll('.btn-ver-resultado').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            const pautaId = btn.getAttribute('data-resultado-pauta');
+            if (pautaId) {
+                abrirModalResultado(pautaId);
+            }
+        });
     });
 });
 </script>

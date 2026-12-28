@@ -1775,6 +1775,7 @@ from .utils import (
     calcular_quorum_pauta,
     chave_ordenacao_unidade,
     gerar_codigo_autenticidade_ata,
+    gerar_protocolo_voto,
     gerar_token_convite_reserva,
     montar_resumo_apuracao_pauta,
     morador_elegivel_pauta,
@@ -2588,125 +2589,262 @@ def morador_pautas_lista(request):
     except (Morador.DoesNotExist, AttributeError):
         messages.error(request, "Acesso restrito a moradores.")
         return redirect('home')
-        
+
     condominio = morador.condominio
-    
+    bloco_morador = (morador.bloco or '').strip()
+    apto_morador = (morador.apartamento or '').strip()
+
     if not condominio or morador.status_aprovacao != 'APROVADO':
         if morador.status_aprovacao != 'APROVADO':
             messages.warning(request, "Seu cadastro está pendente de aprovação para participar das votações.")
-        pautas = Pauta.objects.none()
+        pautas_elegiveis = []
     else:
-        bloco_morador = (morador.bloco or '').strip()
         filtro_abrangencia = (
             Q(abrangencia='GERAL') |
             Q(abrangencia='MANUAL', votos_autorizados=morador)
         )
         if bloco_morador:
-            filtro_abrangencia |= Q(abrangencia='BLOCO', bloco_alvo=bloco_morador)
+            filtro_abrangencia |= Q(abrangencia='BLOCO', bloco_alvo__iexact=bloco_morador)
 
-        pautas = Pauta.objects.filter(
-            condominio=condominio
-        ).filter(filtro_abrangencia).distinct().order_by('-data_inicio')
-    
+        pautas_qs = (
+            Pauta.objects.filter(condominio=condominio)
+            .filter(filtro_abrangencia)
+            .select_related('condominio')
+            .prefetch_related('opcoes')
+            .distinct()
+            .order_by('-data_inicio')
+        )
+        pautas_elegiveis = [p for p in pautas_qs if morador_elegivel_pauta(morador, p)]
+
+    votos_por_pauta = {}
+    if pautas_elegiveis and apto_morador:
+        pautas_abertas_ids = [p.id for p in pautas_elegiveis if not p.voto_secreto]
+        pautas_secretas_ids = [p.id for p in pautas_elegiveis if p.voto_secreto]
+
+        if pautas_abertas_ids:
+            votos_abertos = (
+                Voto.objects.filter(
+                    pauta_id__in=pautas_abertas_ids,
+                    bloco__iexact=bloco_morador,
+                    apartamento__iexact=apto_morador,
+                )
+                .select_related('opcao_escolhida')
+            )
+            for voto in votos_abertos:
+                votos_por_pauta[voto.pauta_id] = voto
+
+        if pautas_secretas_ids:
+            # Em pautas secretas, não carregamos opcao_escolhida na consulta
+            votos_secretos = (
+                Voto.objects.filter(
+                    pauta_id__in=pautas_secretas_ids,
+                    bloco__iexact=bloco_morador,
+                    apartamento__iexact=apto_morador,
+                )
+                .only('id', 'pauta_id', 'bloco', 'apartamento', 'data_voto')
+            )
+            for voto in votos_secretos:
+                votos_por_pauta[voto.pauta_id] = voto
+
     now = timezone.now()
-    pautas_ativas = []
-    pautas_encerradas = []
+    pautas_pendentes = []
+    pautas_votadas = []
     pautas_agendadas = []
-    
-    for pauta in pautas:
-        # Verifica se o apartamento do morador já votou nesta pauta
-        ja_votou = Voto.objects.filter(
-            pauta=pauta, 
-            bloco=morador.bloco, 
-            apartamento=morador.apartamento
-        ).exists()
-        
+    pautas_encerradas = []
+    comprovantes_data = {}
+    resultados_data = {}
+    aba_por_pauta = {}
+
+    for pauta in pautas_elegiveis:
+        status_atual = obter_status_pauta(pauta, agora=now)
+        voto_unidade = votos_por_pauta.get(pauta.id)
+        ja_votou = voto_unidade is not None
+
+        pauta.status_atual = status_atual
         pauta.ja_votou = ja_votou
-        
-        if now < pauta.data_inicio:
+        pauta.resumo_apuracao = None
+        pauta.comprovante_protocolo = None
+        data_fim_local = timezone.localtime(pauta.data_fim) if timezone.is_aware(pauta.data_fim) else pauta.data_fim
+        pauta.data_fim_iso = data_fim_local.isoformat()
+
+        if voto_unidade is not None:
+            protocolo = gerar_protocolo_voto(voto_unidade, pauta=pauta)
+            pauta.comprovante_protocolo = protocolo
+            bloco_voto = (voto_unidade.bloco or '').strip()
+            apto_voto = (voto_unidade.apartamento or '').strip()
+            unidade_label = f"Bloco {bloco_voto} · Apto {apto_voto}" if bloco_voto else f"Apto {apto_voto}"
+            data_voto_local = (
+                timezone.localtime(voto_unidade.data_voto)
+                if timezone.is_aware(voto_unidade.data_voto)
+                else voto_unidade.data_voto
+            )
+            comprovantes_data[str(pauta.id)] = {
+                'pauta_id': pauta.id,
+                'pauta_titulo': pauta.titulo,
+                'condominio_nome': condominio.nome,
+                'protocolo': protocolo,
+                'bloco': bloco_voto,
+                'apartamento': apto_voto,
+                'unidade_label': unidade_label,
+                'data_voto_formatada': data_voto_local.strftime('%d/%m/%Y às %H:%M:%S'),
+                'voto_secreto': bool(pauta.voto_secreto),
+                'modalidade_label': 'Secreta' if pauta.voto_secreto else 'Aberta',
+                'opcao_texto': None if pauta.voto_secreto else voto_unidade.opcao_escolhida.texto,
+            }
+
+        if status_atual == 'AGENDADA':
             pautas_agendadas.append(pauta)
-        elif now > pauta.data_fim:
-            # Pauta encerrada: morador pode ver os resultados
-            pauta.resultados = []
-            for opcao in pauta.opcoes.all():
-                pauta.resultados.append({
-                    'texto': opcao.texto,
-                    'votos': opcao.votos.count()
-                })
+            aba_por_pauta[pauta.id] = 'agendadas'
+        elif status_atual == 'ENCERRADA':
+            resumo = montar_resumo_apuracao_pauta(pauta, agora=now)
+            pauta.resumo_apuracao = resumo
+            resultados_data[str(pauta.id)] = {
+                'pauta_id': pauta.id,
+                'pauta_titulo': pauta.titulo,
+                'condominio_nome': condominio.nome,
+                'voto_secreto': bool(pauta.voto_secreto),
+                'modalidade_label': 'Secreta' if pauta.voto_secreto else 'Aberta',
+                'data_fim_formatada': data_fim_local.strftime('%d/%m/%Y às %H:%M'),
+                'quorum': resumo['quorum'],
+                'abstencoes': resumo['abstencoes'],
+                'resultado_tipo': resumo['resultado_tipo'],
+                'opcoes_apuradas': resumo['opcoes_apuradas'],
+                'opcoes_vencedoras': resumo['opcoes_vencedoras'],
+            }
             pautas_encerradas.append(pauta)
+            aba_por_pauta[pauta.id] = 'encerradas'
         else:
-            pautas_ativas.append(pauta)
-            
+            if ja_votou:
+                pautas_votadas.append(pauta)
+                aba_por_pauta[pauta.id] = 'votadas'
+            else:
+                pautas_pendentes.append(pauta)
+                aba_por_pauta[pauta.id] = 'pendentes'
+
+    comprovante_abrir_id = None
+    raw_comprovante = (request.GET.get('comprovante') or '').strip()
+    if raw_comprovante.isdigit() and raw_comprovante in comprovantes_data:
+        comprovante_abrir_id = int(raw_comprovante)
+
+    if comprovante_abrir_id and comprovante_abrir_id in aba_por_pauta:
+        aba_inicial = aba_por_pauta[comprovante_abrir_id]
+    elif pautas_pendentes:
+        aba_inicial = 'pendentes'
+    elif pautas_votadas:
+        aba_inicial = 'votadas'
+    elif pautas_encerradas:
+        aba_inicial = 'encerradas'
+    elif pautas_agendadas:
+        aba_inicial = 'agendadas'
+    else:
+        aba_inicial = 'pendentes'
+
+    contadores_status = {
+        'pendentes': len(pautas_pendentes),
+        'votadas': len(pautas_votadas),
+        'encerradas': len(pautas_encerradas),
+        'agendadas': len(pautas_agendadas),
+    }
+
     context = {
         'morador': morador,
-        'pautas_ativas': pautas_ativas,
+        'pautas_pendentes': pautas_pendentes,
+        'pautas_votadas': pautas_votadas,
+        'pautas_ativas': pautas_pendentes + pautas_votadas,
         'pautas_encerradas': pautas_encerradas,
-        'pautas_agendadas': pautas_agendadas
+        'pautas_agendadas': pautas_agendadas,
+        'contadores_status': contadores_status,
+        'aba_inicial': aba_inicial,
+        'comprovantes_data': comprovantes_data,
+        'resultados_data': resultados_data,
+        'comprovante_abrir_id': comprovante_abrir_id,
     }
-    
+
     return render(request, 'morador/pautas_lista.html', context)
 
 @login_required
 def morador_votar_pauta(request, pauta_id):
+    is_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+    prefere_html = (not is_ajax) and ('text/html' in request.headers.get('Accept', ''))
+
+    def _erro_voto(mensagem, status_code):
+        if prefere_html:
+            messages.error(request, mensagem)
+            return redirect('morador_pautas_lista')
+        return JsonResponse({'error': mensagem}, status=status_code)
+
     if request.method != 'POST':
-        return JsonResponse({'error': 'Método não permitido'}, status=405)
-        
+        return _erro_voto('Método não permitido', 405)
+
     try:
         morador = request.user.morador
     except (Morador.DoesNotExist, AttributeError):
-        return JsonResponse({'error': 'Apenas moradores podem votar.'}, status=403)
+        return _erro_voto('Apenas moradores podem votar.', 403)
 
     if not morador.condominio_id or morador.status_aprovacao != 'APROVADO':
-        return JsonResponse(
-            {'error': 'Seu cadastro precisa estar aprovado para participar desta votação.'},
-            status=403
+        return _erro_voto(
+            'Seu cadastro precisa estar aprovado para participar desta votação.',
+            403,
         )
-        
+
+    bloco_clean = (morador.bloco or '').strip()
+    apto_clean = (morador.apartamento or '').strip()
+    if not apto_clean:
+        return _erro_voto('Seu cadastro precisa ter um apartamento informado para votar.', 400)
+
     pauta = get_object_or_404(Pauta, id=pauta_id, condominio=morador.condominio)
 
     if not morador_elegivel_pauta(morador, pauta):
-        return JsonResponse(
-            {'error': 'Você não está habilitado para votar nesta pauta.'},
-            status=403
-        )
+        return _erro_voto('Você não está habilitado para votar nesta pauta.', 403)
 
-    opcao_id = request.POST.get('opcao_id')
+    opcao_id = (request.POST.get('opcao_id') or '').strip()
     if not opcao_id:
-        return JsonResponse({'error': 'Nenhuma opção selecionada.'}, status=400)
-        
+        return _erro_voto('Nenhuma opção selecionada.', 400)
+
     opcao = get_object_or_404(Opcao, id=opcao_id, pauta=pauta)
     now = timezone.now()
-    
+
     # Lazy Check: Validação do prazo da pauta
     if obter_status_pauta(pauta, now) != 'ATIVA':
-        return JsonResponse({'error': 'Votação fora do período permitido.'}, status=400)
-        
+        return _erro_voto('Votação fora do período permitido.', 400)
+
     try:
         with transaction.atomic():
             # Trava a linha da pauta para evitar condição de corrida na checagem da unidade
             pauta_locked = Pauta.objects.select_for_update().get(id=pauta.id, condominio=morador.condominio)
             now_locked = timezone.now()
             if obter_status_pauta(pauta_locked, now_locked) != 'ATIVA':
-                return JsonResponse({'error': 'Votação fora do período permitido.'}, status=400)
+                return _erro_voto('Votação fora do período permitido.', 400)
 
             ja_votou = Voto.objects.filter(
                 pauta=pauta_locked,
-                bloco=morador.bloco,
-                apartamento=morador.apartamento
+                bloco__iexact=bloco_clean,
+                apartamento__iexact=apto_clean,
             ).exists()
             if ja_votou:
-                return JsonResponse({'error': 'A sua unidade já registrou um voto nesta pauta.'}, status=403)
+                return _erro_voto('A sua unidade já registrou um voto nesta pauta.', 403)
 
-            Voto.objects.create(
+            voto = Voto.objects.create(
                 pauta=pauta_locked,
                 morador=morador,
                 opcao_escolhida=opcao,
-                bloco=morador.bloco,
-                apartamento=morador.apartamento
+                bloco=bloco_clean,
+                apartamento=apto_clean,
             )
-        return JsonResponse({'success': True, 'message': 'Voto registrado com sucesso!'})
+
+        redirect_url = f"{reverse('morador_pautas_lista')}?comprovante={pauta_locked.id}"
+        if is_ajax:
+            return JsonResponse({
+                'success': True,
+                'message': 'Voto registrado com sucesso!',
+                'redirect_url': redirect_url,
+                'protocolo': gerar_protocolo_voto(voto, pauta=pauta_locked),
+            })
+
+        messages.success(request, 'Voto registrado com sucesso! Confira o comprovante da sua unidade.')
+        return redirect(redirect_url)
     except IntegrityError:
-        return JsonResponse({'error': 'A sua unidade já registrou um voto nesta pauta.'}, status=403)
+        return _erro_voto('A sua unidade já registrou um voto nesta pauta.', 403)
 
 # ----------------------------------------------------
 # PÁGINA PÚBLICA DE CONVITE (ROTA WPP - TOKEN ASSINADO)
