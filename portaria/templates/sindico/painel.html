@@ -12,39 +12,45 @@
 
 
 <div class="stat-row auto-cols-2">
-    <div class="stat-card blue">
+    <div class="stat-card">
+        <div class="stat-card-top">
+            <span class="stat-label">Moradores</span>
+            <span class="stat-icon-pill" aria-hidden="true"><i class="bi bi-people"></i></span>
+        </div>
         <div class="stat-value">{{ stats.moradores }}</div>
-        <div class="stat-label">Moradores</div>
     </div>
-    <div class="stat-card green">
+    <div class="stat-card">
+        <div class="stat-card-top">
+            <span class="stat-label">Solicitações</span>
+            <span class="stat-icon-pill" aria-hidden="true"><i class="bi bi-clipboard-check"></i></span>
+        </div>
         <div class="stat-value">{{ stats.solicitacoes_pendentes }}</div>
-        <div class="stat-label">Solicitações</div>
     </div>
 </div>
 
 
 <div class="card-section mt-3">
     <div class="card-section-body p-0">
-        <a href="{% url 'sindico_documentos' %}" class="d-flex align-items-center gap-3 text-decoration-none p-3" style="color: inherit;">
-            <div class="d-flex align-items-center justify-content-center rounded-3" style="width: 44px; height: 44px; background: rgba(107, 168, 255, 0.16); color: #6BA8FF; font-size: 1.3rem; flex-shrink: 0;">
+        <a href="{% url 'sindico_documentos' %}" class="painel-atalho-link">
+            <span class="painel-atalho-icon icon-docs" aria-hidden="true">
                 <i class="bi bi-folder2-open"></i>
+            </span>
+            <div class="flex-grow-1 min-w-0">
+                <div class="fw-semibold" style="font-size: 0.92rem;">Central de Documentos</div>
+                <div class="text-muted text-truncate" style="font-size: 0.76rem;">Convenções, Atas, Regimentos e Relatórios</div>
             </div>
-            <div class="flex-grow-1">
-                <div class="fw-bold" style="font-size: 0.95rem;">Central de Documentos</div>
-                <div class="text-muted" style="font-size: 0.78rem;">Convenções, Atas, Regimentos e Relatórios</div>
-            </div>
-            <i class="bi bi-chevron-right text-muted"></i>
+            <i class="bi bi-chevron-right painel-atalho-chevron"></i>
         </a>
-        <hr class="m-0" style="border-color: #4D5668;">
-        <a href="{% url 'sindico_criar_pauta' %}" class="d-flex align-items-center gap-3 text-decoration-none p-3" style="color: inherit;">
-            <div class="d-flex align-items-center justify-content-center rounded-3" style="width: 44px; height: 44px; background: rgba(245, 158, 11, 0.16); color: #F59E0B; font-size: 1.3rem; flex-shrink: 0;">
+        <hr class="painel-atalho-divider">
+        <a href="{% url 'sindico_criar_pauta' %}" class="painel-atalho-link">
+            <span class="painel-atalho-icon icon-pautas" aria-hidden="true">
                 <i class="bi bi-ui-checks"></i>
+            </span>
+            <div class="flex-grow-1 min-w-0">
+                <div class="fw-semibold" style="font-size: 0.92rem;">Assembleias e Votações</div>
+                <div class="text-muted text-truncate" style="font-size: 0.76rem;">Gerencie pautas e acompanhe as votações em tempo real</div>
             </div>
-            <div class="flex-grow-1">
-                <div class="fw-bold" style="font-size: 0.95rem;">Assembleias e Votações</div>
-                <div class="text-muted" style="font-size: 0.78rem;">Gerencie pautas e acompanhe as votações em tempo real</div>
-            </div>
-            <i class="bi bi-chevron-right text-muted"></i>
+            <i class="bi bi-chevron-right painel-atalho-chevron"></i>
         </a>
     </div>
 </div>
@@ -107,11 +113,11 @@ document.addEventListener("DOMContentLoaded", function() {
                     {{ stats.cobrancas_atrasadas|default:0 }}
                 ],
                 backgroundColor: [
-                    '#22C55E',
-                    '#F59E0B',
-                    '#EF4444'
+                    '#34C38F',
+                    '#EAB354',
+                    '#E56B6F'
                 ],
-                borderColor: '#39404D',
+                borderColor: '#535D6E',
                 borderWidth: 2,
                 hoverOffset: 4
             }]
@@ -119,22 +125,27 @@ document.addEventListener("DOMContentLoaded", function() {
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            cutout: '74%',
             plugins: {
                 legend: {
                     position: 'bottom',
                     labels: {
-                        color: '#B8C2D0',
+                        usePointStyle: true,
+                        pointStyle: 'circle',
+                        padding: 16,
+                        color: '#D0D8E4',
                         font: {
                             family: "'Inter', sans-serif",
+                            size: 12,
                             weight: '600'
                         }
                     }
                 },
                 tooltip: {
-                    backgroundColor: '#22262E',
-                    titleColor: '#F1F5F9',
-                    bodyColor: '#B8C2D0',
-                    borderColor: '#4D5668',
+                    backgroundColor: '#343C49',
+                    titleColor: '#F8FAFC',
+                    bodyColor: '#D0D8E4',
+                    borderColor: 'rgba(255, 255, 255, 0.14)',
                     borderWidth: 1
                 }
             }

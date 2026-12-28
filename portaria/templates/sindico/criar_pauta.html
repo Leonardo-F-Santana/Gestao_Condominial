@@ -112,7 +112,7 @@
             <div class="row">
                 <div class="col-md-8 mx-auto" style="max-width: 500px;">
                     <!-- Título do gráfico em HTML puro para manter a fonte idêntica -->
-                    <h5 id="titulo-grafico" class="text-center mt-3 mb-4 fw-bold" style="color: #F1F5F9; display: none;"></h5>
+                    <h5 id="titulo-grafico" class="text-center mt-3 mb-4 fw-bold" style="color: #F8FAFC; display: none;"></h5>
                     <!-- Canvas onde o Chart.js será desenhado -->
                     <canvas id="graficoVotos"></canvas>
                     <!-- Detalhes dos votos -->
@@ -128,8 +128,8 @@
     <div class="card shadow-sm border-0 mb-5">
         <div class="card-body">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-                <h4 class="card-title mb-0" style="color: #F1F5F9; font-weight: 600;">
-                    <i class="bi bi-kanban me-2" style="color: #6BA8FF;"></i>Gestão de Pautas
+                <h4 class="card-title mb-0" style="color: #F8FAFC; font-weight: 600;">
+                    <i class="bi bi-kanban me-2" style="color: #93C5FD;"></i>Gestão de Pautas
                 </h4>
                 <ul class="nav nav-pills gap-2" id="filtrosStatusPautas" role="tablist">
                     <li class="nav-item" role="presentation">
@@ -159,7 +159,7 @@
                 <div class="row row-cols-1 row-cols-md-2 g-4" id="lista-cards-pautas">
                 {% for pauta in pautas %}
                     <div class="col pauta-card-col" data-status="{{ pauta.status_atual }}">
-                        <div class="card h-100 shadow-sm" style="background-color: #444C5C; border-radius: 12px; border: 1px solid #4D5668;">
+                        <div class="card h-100" style="background-color: rgba(104, 117, 138, 0.45); border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.14);">
                             <div class="card-body d-flex flex-column">
                                 <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
                                     {% if pauta.status_atual == 'ATIVA' %}
@@ -185,7 +185,7 @@
                                     {% endif %}
                                 </div>
 
-                                <h5 class="card-title fw-bold mb-1" style="color: #F1F5F9; font-size: 1.08rem;">{{ pauta.titulo }}</h5>
+                                <h5 class="card-title fw-bold mb-1" style="color: #F8FAFC; font-size: 1.06rem;">{{ pauta.titulo }}</h5>
                                 <p class="card-text text-muted small mb-3 flex-grow-1">{{ pauta.descricao|truncatechars:120 }}</p>
 
                                 <div class="small text-muted mb-3">
@@ -205,8 +205,8 @@
                                 </div>
 
                                 <!-- Ações Contextuais -->
-                                <div class="d-flex flex-wrap gap-2 mt-auto pt-3 border-top" style="border-color: #4D5668 !important;">
-                                    <button type="button" class="btn btn-sm rounded-pill px-3" style="background-color: rgba(53, 116, 212, 0.24); color: #93C5FD; font-weight: 600; border: 1px solid rgba(107, 168, 255, 0.45); font-size: 0.8rem;" onclick="selecionarEcarregarGrafico({{ pauta.id }})">
+                                <div class="d-flex flex-wrap gap-2 mt-auto pt-3 border-top" style="border-color: rgba(255, 255, 255, 0.08) !important;">
+                                    <button type="button" class="btn btn-sm rounded-pill px-3" style="background-color: rgba(47, 111, 208, 0.28); color: #DBEAFE; font-weight: 600; border: 1px solid rgba(147, 197, 253, 0.4); font-size: 0.8rem;" onclick="selecionarEcarregarGrafico({{ pauta.id }})">
                                         <i class="bi bi-pie-chart me-1"></i>Ver Resultados
                                     </button>
                                     <a href="{% url 'sindico_ata_pauta' pauta.id %}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-dark rounded-pill px-3 fw-semibold" style="font-size: 0.8rem;">
@@ -255,13 +255,13 @@
                     </div>
                 {% endfor %}
                 </div>
-                <div id="msg-filtro-vazio" class="alert text-center border-0 p-4 mt-3" style="display: none; background-color: #444C5C; color: #B8C2D0; border-radius: 12px; border: 1px dashed #4D5668 !important;">
-                    <i class="bi bi-inbox fs-3 d-block mb-2" style="color: #B8C2D0;"></i>
+                <div id="msg-filtro-vazio" class="alert text-center border-0 p-4 mt-3" style="display: none; background-color: rgba(104, 117, 138, 0.38); color: #D0D8E4; border-radius: 14px; border: 1px dashed rgba(255, 255, 255, 0.18) !important;">
+                    <i class="bi bi-inbox fs-3 d-block mb-2" style="color: #D0D8E4;"></i>
                     Nenhuma pauta encontrada nesta categoria.
                 </div>
             {% else %}
-                <div class="alert text-center border-0 p-4" style="background-color: #444C5C; color: #B8C2D0; border-radius: 12px; border: 1px dashed #4D5668 !important;">
-                    <i class="bi bi-inbox fs-3 d-block mb-2" style="color: #B8C2D0;"></i>
+                <div class="alert text-center border-0 p-4" style="background-color: rgba(104, 117, 138, 0.38); color: #D0D8E4; border-radius: 14px; border: 1px dashed rgba(255, 255, 255, 0.18) !important;">
+                    <i class="bi bi-inbox fs-3 d-block mb-2" style="color: #D0D8E4;"></i>
                     Nenhuma pauta criada neste condomínio até o momento.
                 </div>
             {% endif %}
@@ -452,11 +452,11 @@ function carregarGrafico() {
         const bgColors = labels.map(label => {
             const text = label.toLowerCase();
             if (text.includes('reprovar') || text.includes('não') || text.includes('nao') || text.includes('contra') || text.includes('rejeitar') || text.includes('discordar')) {
-                return 'rgba(239, 68, 68, 0.85)'; // Vermelho (Tailwind red-500)
+                return '#E56B6F'; // Coral dessaturado
             } else if (text.includes('aprovar') || text.includes('sim') || text.includes('favor') || text.includes('concordar') || text.includes('aceitar')) {
-                return 'rgba(59, 130, 246, 0.85)'; // Azul (Tailwind blue-500)
+                return '#34C38F'; // Esmeralda dessaturado
             } else {
-                return 'rgba(107, 114, 128, 0.85)'; // Cinza neutro para outros
+                return '#93C5FD'; // Azul suave para demais opções
             }
         });
 
@@ -481,28 +481,32 @@ function carregarGrafico() {
                     label: 'Quantidade de Votos',
                     data: votos,
                     backgroundColor: bgColors,
-                    borderColor: '#39404D',
+                    borderColor: '#535D6E',
                     borderWidth: 2
                 }]
             },
             options: {
                 responsive: true,
+                cutout: '74%',
                 plugins: {
                     legend: {
                         position: 'bottom',
                         labels: {
+                            usePointStyle: true,
+                            pointStyle: 'circle',
+                            padding: 16,
                             font: {
                                 family: "inherit",
-                                size: 14
+                                size: 13
                             },
-                            color: '#B8C2D0'
+                            color: '#D0D8E4'
                         }
                     },
                     tooltip: {
-                        backgroundColor: '#22262E',
-                        titleColor: '#F1F5F9',
-                        bodyColor: '#B8C2D0',
-                        borderColor: '#4D5668',
+                        backgroundColor: '#343C49',
+                        titleColor: '#F8FAFC',
+                        bodyColor: '#D0D8E4',
+                        borderColor: 'rgba(255, 255, 255, 0.14)',
                         borderWidth: 1
                     }
                 }
@@ -516,26 +520,26 @@ function carregarGrafico() {
 
         const ulResultados = document.createElement('ul');
         ulResultados.className = 'list-group mb-3 shadow-sm';
-        ulResultados.style.borderRadius = '10px';
+        ulResultados.style.borderRadius = '12px';
         ulResultados.style.overflow = 'hidden';
 
         data.resultados.forEach((r, index) => {
             const cor = bgColors[index];
             const li = document.createElement('li');
             li.className = 'list-group-item d-flex justify-content-between align-items-center';
-            li.style.borderLeft = `5px solid ${cor}`;
+            li.style.borderLeft = `4px solid ${cor}`;
 
             const spanTexto = document.createElement('span');
             spanTexto.style.fontWeight = '600';
-            spanTexto.style.color = '#F1F5F9';
+            spanTexto.style.color = '#F8FAFC';
             spanTexto.textContent = r.texto;
 
             const spanBadge = document.createElement('span');
             spanBadge.className = 'badge rounded-pill';
             spanBadge.style.backgroundColor = cor;
-            spanBadge.style.color = '#FFFFFF';
-            spanBadge.style.fontSize = '0.95rem';
-            spanBadge.style.padding = '0.5em 0.8em';
+            spanBadge.style.color = cor === '#93C5FD' ? '#1E293B' : '#FFFFFF';
+            spanBadge.style.fontSize = '0.9rem';
+            spanBadge.style.padding = '0.45em 0.78em';
             spanBadge.textContent = `${Number(r.votos) || 0} voto(s)`;
 
             li.appendChild(spanTexto);
@@ -544,16 +548,16 @@ function carregarGrafico() {
         });
 
         const pTotal = document.createElement('p');
-        pTotal.className = 'text-center fw-bold mt-4 p-3 rounded';
-        pTotal.style.backgroundColor = '#444C5C';
-        pTotal.style.color = '#F1F5F9';
-        pTotal.style.fontSize = '1.1rem';
-        pTotal.style.border = '1px solid #4D5668';
+        pTotal.className = 'text-center fw-bold mt-4 p-3 rounded-3';
+        pTotal.style.backgroundColor = 'rgba(104, 117, 138, 0.45)';
+        pTotal.style.color = '#F8FAFC';
+        pTotal.style.fontSize = '1.05rem';
+        pTotal.style.border = '1px solid rgba(255, 255, 255, 0.14)';
         pTotal.appendChild(document.createTextNode('Total de Votantes: '));
 
         const spanTotalValor = document.createElement('span');
-        spanTotalValor.style.color = '#6BA8FF';
-        spanTotalValor.style.fontSize = '1.3rem';
+        spanTotalValor.style.color = '#93C5FD';
+        spanTotalValor.style.fontSize = '1.25rem';
         spanTotalValor.textContent = String(totalVotos);
         pTotal.appendChild(spanTotalValor);
 
@@ -573,10 +577,10 @@ function carregarGrafico() {
         if (data.voto_secreto) {
             const alertDiv = document.createElement('div');
             alertDiv.className = 'alert text-center mt-4';
-            alertDiv.style.backgroundColor = 'rgba(245, 158, 11, 0.16)';
-            alertDiv.style.color = '#FCD34D';
-            alertDiv.style.border = '1px solid rgba(245, 158, 11, 0.36)';
-            alertDiv.style.borderRadius = '8px';
+            alertDiv.style.backgroundColor = 'rgba(234, 179, 84, 0.15)';
+            alertDiv.style.color = '#FEF3C7';
+            alertDiv.style.border = '1px solid rgba(234, 179, 84, 0.34)';
+            alertDiv.style.borderRadius = '12px';
 
             const lockIcon = document.createElement('i');
             lockIcon.className = 'bi bi-shield-lock-fill me-2 fs-5 align-middle';
@@ -592,30 +596,30 @@ function carregarGrafico() {
         } else {
             const h6Titulo = document.createElement('h6');
             h6Titulo.className = 'mt-4 mb-2 text-center fw-bold';
-            h6Titulo.style.color = '#F1F5F9';
+            h6Titulo.style.color = '#F8FAFC';
             const peopleIcon = document.createElement('i');
             peopleIcon.className = 'bi bi-people-fill me-2';
-            peopleIcon.style.color = '#6BA8FF';
+            peopleIcon.style.color = '#93C5FD';
             h6Titulo.appendChild(peopleIcon);
             h6Titulo.appendChild(document.createTextNode('Relação de Votantes (Aberta)'));
 
             const tableWrapper = document.createElement('div');
             tableWrapper.className = 'table-responsive mt-3 shadow-sm';
-            tableWrapper.style.borderRadius = '8px';
+            tableWrapper.style.borderRadius = '12px';
             tableWrapper.style.overflow = 'hidden';
-            tableWrapper.style.border = '1px solid #4D5668';
+            tableWrapper.style.border = '1px solid rgba(255, 255, 255, 0.14)';
 
             const table = document.createElement('table');
             table.className = 'table table-sm table-borderless table-striped text-center align-middle mb-0';
 
             const thead = document.createElement('thead');
-            thead.style.backgroundColor = '#22262E';
-            thead.style.borderBottom = '2px solid #4D5668';
+            thead.style.backgroundColor = '#343C49';
+            thead.style.borderBottom = '1px solid rgba(255, 255, 255, 0.12)';
             const trHead = document.createElement('tr');
             ['Unidade', 'Voto'].forEach(colTexto => {
                 const th = document.createElement('th');
                 th.className = 'py-2';
-                th.style.color = '#B8C2D0';
+                th.style.color = '#D0D8E4';
                 th.textContent = colTexto;
                 trHead.appendChild(th);
             });
@@ -627,7 +631,7 @@ function carregarGrafico() {
                     const tr = document.createElement('tr');
                     const tdUnidade = document.createElement('td');
                     tdUnidade.className = 'fw-bold py-2';
-                    tdUnidade.style.color = '#F1F5F9';
+                    tdUnidade.style.color = '#F8FAFC';
                     const prefixoBloco = v.bloco ? `${v.bloco} - ` : '';
                     tdUnidade.textContent = `${prefixoBloco}Apto ${v.apartamento}`;
 
