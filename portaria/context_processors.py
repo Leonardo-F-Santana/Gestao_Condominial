@@ -1,7 +1,7 @@
 from django.conf import settings
 
 from .models import Notificacao
-from .utils import resolver_condominio_ativo
+from .utils import obter_pautas_pendentes_morador, resolver_condominio_ativo
 
 def condominio_info(request):
 
@@ -24,8 +24,7 @@ def notificacoes(request):
     if request.user.is_authenticated:
 
         try:
-            from .models import Notificacao, Mensagem, Cobranca, Pauta, Voto
-            from django.utils import timezone
+            from .models import Notificacao, Mensagem, Cobranca
 
             cobrancas_pendentes_count = 0
             votacoes_pendentes_count = 0
@@ -36,31 +35,7 @@ def notificacoes(request):
                     cobrancas_pendentes_count = Cobranca.objects.filter(
                         morador=morador, status__in=['PENDENTE', 'ATRASADO']
                     ).count()
-                    
-                    if morador.condominio_id and morador.status_aprovacao == 'APROVADO':
-                        from django.db.models import Q
-                        agora = timezone.now()
-                        bloco_morador = (morador.bloco or '').strip()
-                        apto_morador = (morador.apartamento or '').strip()
-                        filtro_abrangencia = Q(abrangencia='GERAL') | Q(abrangencia='MANUAL', votos_autorizados=morador)
-                        if bloco_morador:
-                            filtro_abrangencia |= Q(abrangencia='BLOCO', bloco_alvo__iexact=bloco_morador)
-
-                        pautas_ativas = Pauta.objects.filter(
-                            condominio=morador.condominio,
-                            data_inicio__lte=agora,
-                            data_fim__gt=agora,
-                        ).filter(filtro_abrangencia).distinct()
-
-                        if apto_morador:
-                            pautas_votadas_ids = Voto.objects.filter(
-                                pauta__in=pautas_ativas,
-                                bloco__iexact=bloco_morador,
-                                apartamento__iexact=apto_morador,
-                            ).values_list('pauta_id', flat=True)
-                            votacoes_pendentes_count = pautas_ativas.exclude(id__in=pautas_votadas_ids).count()
-                        else:
-                            votacoes_pendentes_count = pautas_ativas.count()
+                    votacoes_pendentes_count = len(obter_pautas_pendentes_morador(morador))
 
             except Exception:
                 pass

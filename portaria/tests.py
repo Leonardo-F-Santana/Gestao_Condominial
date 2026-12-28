@@ -948,3 +948,154 @@ class AssembleiaMoradorExperienciaTests(TestCase):
             ).status_code,
             404,
         )
+
+    def test_paridade_badge_navbar_e_pautas_pendentes_causa_raiz_bloco_e_quorum(self):
+        from .utils import normalizar_bloco
+
+        # Casos de borda de normalizar_bloco
+        self.assertEqual(normalizar_bloco(''), '')
+        self.assertEqual(normalizar_bloco(None), '')
+        self.assertEqual(normalizar_bloco('0'), '0')
+        self.assertEqual(normalizar_bloco('00'), '0')
+        self.assertEqual(normalizar_bloco('02'), '2')
+        self.assertEqual(normalizar_bloco('Bloco 02'), '2')
+        self.assertEqual(normalizar_bloco('  bl.  2 '), '2')
+        self.assertEqual(normalizar_bloco('a '), 'A')
+        self.assertEqual(normalizar_bloco('Bloco A'), 'A')
+        self.assertEqual(normalizar_bloco('Torre 2'), 'TORRE 2')
+
+        # 1) Reprodução exata da causa raiz: morador bloco='a ' vs pauta bloco_alvo='A'
+        pauta_bloco_a, ops_a = self._criar_pauta(
+            titulo='Manutenção Bloco A',
+            abrangencia='BLOCO',
+            bloco_alvo='A',
+        )
+        # Pauta BLOCO sem bloco_alvo preenchido nunca deve ser elegível
+        self._criar_pauta(
+            titulo='Pauta Bloco Vazio Inválida',
+            abrangencia='BLOCO',
+            bloco_alvo='',
+        )
+
+        resp_m1a = self.client_m1a.get(reverse('morador_pautas_lista'))
+        self.assertEqual(resp_m1a.status_code, 200)
+        self.assertEqual(resp_m1a.context['votacoes_pendentes_count'], 1)
+        self.assertEqual(len(resp_m1a.context['pautas_pendentes']), 1)
+        self.assertEqual(
+            resp_m1a.context['votacoes_pendentes_count'],
+            resp_m1a.context['contadores_status']['pendentes'],
+        )
+        self.assertEqual(resp_m1a.context['pautas_pendentes'][0].id, pauta_bloco_a.id)
+
+        # Morador com bloco='a ' consegue votar normalmente (não recebe 403)
+        resp_voto = self.client_m1a.post(
+            reverse('morador_votar_pauta', kwargs={'pauta_id': pauta_bloco_a.id}),
+            {'opcao_id': ops_a[0].id},
+        )
+        self.assertEqual(resp_voto.status_code, 302)
+
+        resp_pos = self.client_m1a.get(reverse('morador_pautas_lista'))
+        self.assertEqual(resp_pos.context['votacoes_pendentes_count'], 0)
+        self.assertEqual(len(resp_pos.context['pautas_pendentes']), 0)
+        self.assertEqual(len(resp_pos.context['pautas_votadas']), 1)
+
+        # 2) Variações '02' vs 'Bloco 2' vs 'Torre 2' e alinhamento do quórum
+        user_b02 = User.objects.create_user(
+            username='mor_b02_1', password='Password@123', tipo_usuario='morador'
+        )
+        user_b02.condominios.add(self.cond_a)
+        Morador.objects.create(
+            usuario=user_b02, condominio=self.cond_a, nome='Morador 02',
+            bloco='02', apartamento='401', status_aprovacao='APROVADO',
+        )
+        # 2º morador na MESMA unidade física com grafia 'Bloco 2' -> deduplicado no quórum
+        Morador.objects.create(
+            condominio=self.cond_a, nome='Co-morador Bloco 2',
+            bloco='Bloco 2', apartamento=' 401 ', status_aprovacao='APROVADO',
+        )
+
+        pauta_b2, _ = self._criar_pauta(
+            titulo='Pauta Bloco 02',
+            abrangencia='BLOCO',
+            bloco_alvo='Bloco 2',
+        )
+        # 'Torre 2' NÃO pode colidir com '02'/'Bloco 2'
+        self._criar_pauta(
+            titulo='Pauta Torre 2',
+            abrangencia='BLOCO',
+            bloco_alvo='Torre 2',
+        )
+
+        client_b02 = Client()
+        client_b02.force_login(user_b02)
+        resp_b02 = client_b02.get(reverse('morador_pautas_lista'))
+        self.assertEqual(resp_b02.context['votacoes_pendentes_count'], 1)
+        self.assertEqual(len(resp_b02.context['pautas_pendentes']), 1)
+        self.assertEqual(resp_b02.context['pautas_pendentes'][0].id, pauta_b2.id)
+
+        quorum_b2 = calcular_quorum_pauta(pauta_b2)
+        self.assertEqual(quorum_b2['total_elegiveis'], 1)
+
+    def test_paridade_badge_navbar_geral_bloco_manual_e_voto_legado(self):
+        user_mix = User.objects.create_user(
+            username='mor_mix_b02', password='Password@123', tipo_usuario='morador'
+        )
+        user_mix.condominios.add(self.cond_a)
+        m_mix = Morador.objects.create(
+            usuario=user_mix, condominio=self.cond_a, nome='Morador Mix',
+            bloco='02', apartamento='301', status_aprovacao='APROVADO',
+        )
+        client_mix = Client()
+        client_mix.force_login(user_mix)
+
+        # 3 pautas elegíveis ATIVAS ainda não votadas (GERAL + BLOCO + MANUAL)
+        p_geral, ops_g = self._criar_pauta(titulo='Geral Ativa', abrangencia='GERAL')
+        self._criar_pauta(titulo='Bloco 2 Ativa', abrangencia='BLOCO', bloco_alvo='Bloco 2')
+        p_manual_ok, _ = self._criar_pauta(titulo='Manual Autorizada', abrangencia='MANUAL')
+        p_manual_ok.votos_autorizados.set([m_mix])
+
+        # Pautas que NÃO podem contar como pendentes: outro bloco, manual sem ele, agendada, encerrada
+        self._criar_pauta(titulo='Bloco 3 Ativa', abrangencia='BLOCO', bloco_alvo='Bloco 3')
+        p_manual_outro, _ = self._criar_pauta(titulo='Manual Outro', abrangencia='MANUAL')
+        p_manual_outro.votos_autorizados.set([self.m1a])
+        self._criar_pauta(titulo='Geral Agendada', delta_inicio_h=2, delta_fim_h=6)
+        self._criar_pauta(titulo='Geral Encerrada', delta_inicio_h=-4, delta_fim_h=-1)
+
+        # Pauta ATIVA com voto legado salvo com espaços/formato antigo ('Bloco 02 ', ' 301 ')
+        p_legado, ops_leg = self._criar_pauta(titulo='Geral Com Voto Legado', abrangencia='GERAL')
+        Voto.objects.create(
+            pauta=p_legado,
+            morador=m_mix,
+            opcao_escolhida=ops_leg[0],
+            bloco='Bloco 02 ',
+            apartamento=' 301 ',
+        )
+
+        resp_antes = client_mix.get(reverse('morador_pautas_lista'))
+        self.assertEqual(resp_antes.status_code, 200)
+        self.assertEqual(resp_antes.context['votacoes_pendentes_count'], 3)
+        self.assertEqual(len(resp_antes.context['pautas_pendentes']), 3)
+        self.assertEqual(resp_antes.context['contadores_status']['pendentes'], 3)
+        self.assertEqual(resp_antes.context['contadores_status']['votadas'], 1)
+        self.assertEqual(resp_antes.context['contadores_status']['agendadas'], 1)
+        self.assertEqual(resp_antes.context['contadores_status']['encerradas'], 1)
+
+        # Tentativa de votar novamente na pauta com voto legado deve ser bloqueada (403)
+        resp_dup_legado = client_mix.post(
+            reverse('morador_votar_pauta', kwargs={'pauta_id': p_legado.id}),
+            {'opcao_id': ops_leg[1].id},
+        )
+        self.assertEqual(resp_dup_legado.status_code, 403)
+
+        # Vota em 1 pauta pendente -> badge e lista caem juntos para 2
+        self.assertEqual(
+            client_mix.post(
+                reverse('morador_votar_pauta', kwargs={'pauta_id': p_geral.id}),
+                {'opcao_id': ops_g[0].id},
+            ).status_code,
+            302,
+        )
+        resp_depois = client_mix.get(reverse('morador_pautas_lista'))
+        self.assertEqual(resp_depois.context['votacoes_pendentes_count'], 2)
+        self.assertEqual(len(resp_depois.context['pautas_pendentes']), 2)
+        self.assertEqual(resp_depois.context['contadores_status']['votadas'], 2)

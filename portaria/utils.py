@@ -24,7 +24,7 @@ from django.db.models import Count, F
 
 from django.utils import timezone
 
-from .models import AreaComum, Condominio, Morador, PushSubscription, Reserva
+from .models import AreaComum, Condominio, Morador, Pauta, PushSubscription, Reserva, Voto
 
 def _is_subscription_gone(ex):
 
@@ -386,7 +386,29 @@ def validar_token_convite_reserva(token):
     return int(reserva_id_str)
 
 
-def morador_elegivel_pauta(morador, pauta):
+def normalizar_bloco(valor):
+    """
+    Normaliza identificadores de bloco para comparação consistente entre
+    cadastro de morador, pauta e votos (remove espaços extras, ignora caixa,
+    trata prefixo opcional 'Bloco'/'Bl.' e zeros à esquerda em blocos numéricos).
+    """
+    texto = re.sub(r'\s+', ' ', (valor or '').strip().upper())
+    if not texto:
+        return ''
+    sem_prefixo = re.sub(r'^(?:BLOCO|BL\.?)\s*[-:]?\s*', '', texto).strip()
+    if sem_prefixo:
+        texto = sem_prefixo
+    if texto.isdigit():
+        texto = texto.lstrip('0') or '0'
+    return texto
+
+
+def normalizar_apartamento(valor):
+    """Normaliza identificador de apartamento removendo espaços extras e ignorando caixa."""
+    return re.sub(r'\s+', ' ', (valor or '').strip().upper())
+
+
+def morador_elegivel_pauta(morador, pauta, autorizadas_ids=None):
     """
     Valida no backend se o morador está aprovado, pertence ao condomínio da pauta
     e atende rigorosamente à regra de abrangência (GERAL, BLOCO ou MANUAL).
@@ -405,11 +427,13 @@ def morador_elegivel_pauta(morador, pauta):
         return True
 
     if abrangencia == 'BLOCO':
-        bloco_alvo = (pauta.bloco_alvo or '').strip()
-        bloco_morador = (morador.bloco or '').strip()
-        return bool(bloco_alvo) and bloco_morador == bloco_alvo
+        alvo_norm = normalizar_bloco(pauta.bloco_alvo)
+        bloco_morador_norm = normalizar_bloco(morador.bloco)
+        return bool(alvo_norm) and bloco_morador_norm == alvo_norm
 
     if abrangencia == 'MANUAL':
+        if autorizadas_ids is not None:
+            return pauta.id in autorizadas_ids
         return pauta.votos_autorizados.filter(
             id=morador.id,
             condominio_id=morador.condominio_id,
@@ -438,6 +462,126 @@ def obter_status_pauta(pauta, agora=None):
     return 'ATIVA'
 
 
+def obter_pautas_elegiveis_morador(morador, prefetch_opcoes=False):
+    """
+    Fonte única da verdade para listar todas as pautas às quais um morador
+    aprovado tem elegibilidade no seu condomínio, sem N+1 e usando
+    estritamente `morador_elegivel_pauta`.
+    """
+    if (
+        not morador
+        or not getattr(morador, 'condominio_id', None)
+        or getattr(morador, 'status_aprovacao', None) != 'APROVADO'
+    ):
+        return []
+
+    pautas_qs = (
+        Pauta.objects.filter(condominio_id=morador.condominio_id)
+        .select_related('condominio')
+        .order_by('-data_inicio')
+    )
+    if prefetch_opcoes:
+        pautas_qs = pautas_qs.prefetch_related('opcoes')
+
+    autorizadas_ids = set(
+        Pauta.objects.filter(
+            condominio_id=morador.condominio_id,
+            abrangencia='MANUAL',
+            votos_autorizados=morador,
+        ).values_list('id', flat=True)
+    )
+
+    return [
+        pauta
+        for pauta in pautas_qs
+        if morador_elegivel_pauta(morador, pauta, autorizadas_ids=autorizadas_ids)
+    ]
+
+
+def obter_votos_unidade_morador(morador, pautas, incluir_opcao_abertas=True):
+    """
+    Retorna `{pauta_id: voto}` da unidade física do morador nas `pautas`
+    informadas, comparando `(normalizar_bloco, normalizar_apartamento)` em
+    Python para suportar registros legados com espaços ou variações de bloco.
+    Mantém sigilo absoluto usando `.only(...)` (sem `opcao_escolhida`) para
+    todas as pautas secretas e sempre que `incluir_opcao_abertas=False`.
+    """
+    if not morador or not getattr(morador, 'condominio_id', None) or not pautas:
+        return {}
+
+    apto_norm = normalizar_apartamento(morador.apartamento)
+    if not apto_norm:
+        return {}
+    bloco_norm = normalizar_bloco(morador.bloco)
+
+    pautas_lista = list(pautas)
+    votos_por_pauta = {}
+
+    if incluir_opcao_abertas:
+        pautas_abertas_ids = [p.id for p in pautas_lista if not p.voto_secreto]
+        pautas_secretas_ids = [p.id for p in pautas_lista if p.voto_secreto]
+    else:
+        pautas_abertas_ids = []
+        pautas_secretas_ids = [p.id for p in pautas_lista]
+
+    if pautas_abertas_ids:
+        votos_abertos = (
+            Voto.objects.filter(
+                pauta_id__in=pautas_abertas_ids,
+                pauta__condominio_id=morador.condominio_id,
+            )
+            .select_related('opcao_escolhida')
+        )
+        for voto in votos_abertos:
+            if (
+                voto.pauta_id not in votos_por_pauta
+                and normalizar_bloco(voto.bloco) == bloco_norm
+                and normalizar_apartamento(voto.apartamento) == apto_norm
+            ):
+                votos_por_pauta[voto.pauta_id] = voto
+
+    if pautas_secretas_ids:
+        votos_secretos = (
+            Voto.objects.filter(
+                pauta_id__in=pautas_secretas_ids,
+                pauta__condominio_id=morador.condominio_id,
+            )
+            .only('id', 'pauta_id', 'bloco', 'apartamento', 'data_voto')
+        )
+        for voto in votos_secretos:
+            if (
+                voto.pauta_id not in votos_por_pauta
+                and normalizar_bloco(voto.bloco) == bloco_norm
+                and normalizar_apartamento(voto.apartamento) == apto_norm
+            ):
+                votos_por_pauta[voto.pauta_id] = voto
+
+    return votos_por_pauta
+
+
+def obter_pautas_pendentes_morador(morador, agora=None):
+    """
+    Fonte única da verdade para obter as pautas ATIVAS elegíveis em que a
+    unidade do morador ainda não registrou voto.
+    """
+    agora = agora or timezone.now()
+    pautas_elegiveis = obter_pautas_elegiveis_morador(morador, prefetch_opcoes=False)
+    pautas_ativas = [
+        pauta
+        for pauta in pautas_elegiveis
+        if obter_status_pauta(pauta, agora=agora) == 'ATIVA'
+    ]
+    if not pautas_ativas:
+        return []
+
+    votos_unidade = obter_votos_unidade_morador(
+        morador,
+        pautas_ativas,
+        incluir_opcao_abertas=False,
+    )
+    return [pauta for pauta in pautas_ativas if pauta.id not in votos_unidade]
+
+
 def calcular_quorum_pauta(pauta):
     """
     Calcula o quórum por unidade física distinta (bloco, apartamento) normalizada
@@ -451,25 +595,29 @@ def calcular_quorum_pauta(pauta):
 
     abrangencia = getattr(pauta, 'abrangencia', 'GERAL')
     if abrangencia == 'GERAL':
-        moradores_elegiveis = qs
+        linhas_elegiveis = qs.values_list('bloco', 'apartamento')
     elif abrangencia == 'BLOCO':
-        bloco_alvo = (pauta.bloco_alvo or '').strip()
-        if not bloco_alvo:
-            moradores_elegiveis = qs.none()
+        alvo_norm = normalizar_bloco(pauta.bloco_alvo)
+        if not alvo_norm:
+            linhas_elegiveis = []
         else:
-            moradores_elegiveis = qs.filter(bloco__iexact=bloco_alvo)
+            linhas_elegiveis = [
+                (bloco, apartamento)
+                for bloco, apartamento in qs.values_list('bloco', 'apartamento')
+                if normalizar_bloco(bloco) == alvo_norm
+            ]
     elif abrangencia == 'MANUAL':
         autorizados_ids = pauta.votos_autorizados.filter(
             condominio_id=pauta.condominio_id,
         ).values_list('id', flat=True)
-        moradores_elegiveis = qs.filter(id__in=autorizados_ids)
+        linhas_elegiveis = qs.filter(id__in=autorizados_ids).values_list('bloco', 'apartamento')
     else:
-        moradores_elegiveis = qs.none()
+        linhas_elegiveis = []
 
     unidades_elegiveis = {
-        ((bloco or '').strip().upper(), (apartamento or '').strip().upper())
-        for bloco, apartamento in moradores_elegiveis.values_list('bloco', 'apartamento')
-        if (apartamento or '').strip()
+        (normalizar_bloco(bloco), normalizar_apartamento(apartamento))
+        for bloco, apartamento in linhas_elegiveis
+        if normalizar_apartamento(apartamento)
     }
     total_elegiveis = len(unidades_elegiveis)
     total_votantes = pauta.votos.count()

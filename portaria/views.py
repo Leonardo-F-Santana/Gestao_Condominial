@@ -1779,7 +1779,9 @@ from .utils import (
     gerar_token_convite_reserva,
     montar_resumo_apuracao_pauta,
     morador_elegivel_pauta,
+    obter_pautas_elegiveis_morador,
     obter_status_pauta,
+    obter_votos_unidade_morador,
     validar_token_convite_reserva,
 )
 from portaria.views_sindico import get_condominio_ativo, is_sindico
@@ -2591,60 +2593,19 @@ def morador_pautas_lista(request):
         return redirect('home')
 
     condominio = morador.condominio
-    bloco_morador = (morador.bloco or '').strip()
-    apto_morador = (morador.apartamento or '').strip()
 
     if not condominio or morador.status_aprovacao != 'APROVADO':
         if morador.status_aprovacao != 'APROVADO':
             messages.warning(request, "Seu cadastro está pendente de aprovação para participar das votações.")
         pautas_elegiveis = []
     else:
-        filtro_abrangencia = (
-            Q(abrangencia='GERAL') |
-            Q(abrangencia='MANUAL', votos_autorizados=morador)
-        )
-        if bloco_morador:
-            filtro_abrangencia |= Q(abrangencia='BLOCO', bloco_alvo__iexact=bloco_morador)
+        pautas_elegiveis = obter_pautas_elegiveis_morador(morador, prefetch_opcoes=True)
 
-        pautas_qs = (
-            Pauta.objects.filter(condominio=condominio)
-            .filter(filtro_abrangencia)
-            .select_related('condominio')
-            .prefetch_related('opcoes')
-            .distinct()
-            .order_by('-data_inicio')
-        )
-        pautas_elegiveis = [p for p in pautas_qs if morador_elegivel_pauta(morador, p)]
-
-    votos_por_pauta = {}
-    if pautas_elegiveis and apto_morador:
-        pautas_abertas_ids = [p.id for p in pautas_elegiveis if not p.voto_secreto]
-        pautas_secretas_ids = [p.id for p in pautas_elegiveis if p.voto_secreto]
-
-        if pautas_abertas_ids:
-            votos_abertos = (
-                Voto.objects.filter(
-                    pauta_id__in=pautas_abertas_ids,
-                    bloco__iexact=bloco_morador,
-                    apartamento__iexact=apto_morador,
-                )
-                .select_related('opcao_escolhida')
-            )
-            for voto in votos_abertos:
-                votos_por_pauta[voto.pauta_id] = voto
-
-        if pautas_secretas_ids:
-            # Em pautas secretas, não carregamos opcao_escolhida na consulta
-            votos_secretos = (
-                Voto.objects.filter(
-                    pauta_id__in=pautas_secretas_ids,
-                    bloco__iexact=bloco_morador,
-                    apartamento__iexact=apto_morador,
-                )
-                .only('id', 'pauta_id', 'bloco', 'apartamento', 'data_voto')
-            )
-            for voto in votos_secretos:
-                votos_por_pauta[voto.pauta_id] = voto
+    votos_por_pauta = obter_votos_unidade_morador(
+        morador,
+        pautas_elegiveis,
+        incluir_opcao_abertas=True,
+    )
 
     now = timezone.now()
     pautas_pendentes = []
@@ -2816,12 +2777,12 @@ def morador_votar_pauta(request, pauta_id):
             if obter_status_pauta(pauta_locked, now_locked) != 'ATIVA':
                 return _erro_voto('Votação fora do período permitido.', 400)
 
-            ja_votou = Voto.objects.filter(
-                pauta=pauta_locked,
-                bloco__iexact=bloco_clean,
-                apartamento__iexact=apto_clean,
-            ).exists()
-            if ja_votou:
+            votos_unidade = obter_votos_unidade_morador(
+                morador,
+                [pauta_locked],
+                incluir_opcao_abertas=False,
+            )
+            if pauta_locked.id in votos_unidade:
                 return _erro_voto('A sua unidade já registrou um voto nesta pauta.', 403)
 
             voto = Voto.objects.create(
