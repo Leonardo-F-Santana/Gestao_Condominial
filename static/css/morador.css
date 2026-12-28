@@ -467,3 +467,209 @@
 
 .text-hover-primary:hover { color: var(--primary) !important; text-decoration: underline !important; }
 
+/* ==========================================================================
+   Navbar Superior Responsiva do Portal do Morador (.navbar-morador)
+   ========================================================================== */
+.navbar-morador {
+    padding-top: 0.45rem;
+    padding-bottom: 0.45rem;
+    z-index: 1030;
+    overflow: visible;
+}
+
+.navbar-morador .container-fluid,
+.navbar-morador .navbar-collapse {
+    overflow: visible;
+}
+
+.navbar-morador .navbar-brand {
+    min-width: 0;
+    flex-shrink: 0;
+    gap: 0;
+}
+
+.navbar-morador .brand-text-truncate {
+    display: inline-block;
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+    font-size: 1.05rem;
+}
+
+.navbar-morador .navbar-nav {
+    gap: 2px;
+}
+
+.navbar-morador .nav-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    white-space: nowrap;
+    font-size: 0.875rem;
+    line-height: 1.25;
+    padding: 0.48rem 0.72rem !important;
+    margin: 0 1px;
+    border-radius: 10px;
+}
+
+.navbar-morador .nav-link .badge {
+    font-size: 0.68rem;
+    padding: 0.22em 0.48em;
+    line-height: 1;
+}
+
+.navbar-morador .dropdown-menu,
+.morador-dropdown-menu {
+    z-index: 1050;
+    border: 1px solid rgba(58, 137, 201, 0.14);
+    border-radius: 14px;
+    padding: 0.4rem;
+    min-width: 220px;
+    background: rgba(255, 255, 255, 0.98);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    box-shadow: 0 12px 32px rgba(14, 165, 233, 0.18);
+    margin-top: 0.45rem;
+}
+
+.morador-dropdown-menu .dropdown-item {
+    border-radius: 10px;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: #475569;
+    transition: all 0.2s ease;
+}
+
+.morador-dropdown-menu .dropdown-item:hover,
+.morador-dropdown-menu .dropdown-item:focus {
+    background: rgba(58, 137, 201, 0.1);
+    color: var(--primary-dark);
+}
+
+.morador-dropdown-menu .dropdown-item.active {
+    background: linear-gradient(135deg, var(--primary), var(--secondary));
+    color: #ffffff;
+}
+
+.morador-dropdown-menu .dropdown-item.active i {
+    color: #ffffff !important;
+}
+
+.morador-dropdown-menu .dropdown-item.text-danger:hover,
+.morador-dropdown-menu .dropdown-item.text-danger:focus {
+    background: rgba(239, 68, 68, 0.1);
+    color: #dc2626 !important;
+}
+
+.morador-user-pill {
+    background: rgba(58, 137, 201, 0.1);
+    color: var(--primary-dark);
+    border: 1px solid rgba(58, 137, 201, 0.22);
+    border-radius: 50rem;
+    padding: 0.4rem 0.85rem;
+    font-size: 0.85rem;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    transition: all 0.2s ease;
+}
+
+.morador-user-pill:hover,
+.morador-user-pill:focus,
+.morador-user-pill.show {
+    background: linear-gradient(135deg, var(--primary), var(--secondary));
+    color: #ffffff;
+    border-color: transparent;
+    box-shadow: 0 4px 14px rgba(14, 165, 233, 0.35);
+}
+
+.morador-user-name {
+    display: inline-block;
+    max-width: 105px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+/* Notebooks compactos / Tablet landscape (992px a 1199px): folga garantida mesmo com múltiplos badges */
+@media (min-width: 992px) and (max-width: 1199.98px) {
+    .navbar-morador .brand-text-truncate {
+        max-width: 125px;
+        font-size: 0.96rem;
+    }
+
+    .navbar-morador .navbar-nav > .nav-item > .nav-link > i {
+        display: none;
+    }
+
+    .navbar-morador .nav-link {
+        font-size: 0.81rem;
+        padding: 0.42rem 0.5rem !important;
+        gap: 0.25rem;
+        margin: 0;
+    }
+
+    .morador-user-pill {
+        padding: 0.36rem 0.68rem;
+        font-size: 0.81rem;
+    }
+
+    .morador-user-name {
+        max-width: 82px;
+    }
+}
+
+/* Notebooks padrão (1200px a 1399px — inclui 1280px e 1366px) */
+@media (min-width: 1200px) and (max-width: 1399.98px) {
+    .navbar-morador .brand-text-truncate {
+        max-width: 175px;
+        font-size: 1.02rem;
+    }
+
+    .navbar-morador .nav-link {
+        font-size: 0.85rem;
+        padding: 0.46rem 0.62rem !important;
+    }
+}
+
+/* Telas amplas (1400px+ — inclui 1440px e 1920px) */
+@media (min-width: 1400px) {
+    .navbar-morador .brand-text-truncate {
+        max-width: 240px;
+        font-size: 1.1rem;
+    }
+
+    .navbar-morador .nav-link {
+        font-size: 0.9rem;
+        padding: 0.5rem 0.82rem !important;
+        margin: 0 2px;
+    }
+}
+
+/* Mobile / Tablet colapsado (< 992px) */
+@media (max-width: 991.98px) {
+    .navbar-morador .navbar-collapse {
+        margin-top: 0.5rem;
+        padding-top: 0.5rem;
+        border-top: 1px solid rgba(148, 163, 184, 0.2);
+    }
+
+    .navbar-morador .nav-link {
+        width: 100%;
+        padding: 0.55rem 0.75rem !important;
+        margin: 2px 0;
+    }
+
+    .navbar-morador .morador-dropdown-menu {
+        box-shadow: none;
+        border: 1px solid rgba(58, 137, 201, 0.12);
+        background: rgba(248, 250, 252, 0.95);
+        margin-top: 0.25rem;
+        margin-bottom: 0.35rem;
+    }
+}
+
