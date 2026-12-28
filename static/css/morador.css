@@ -79,10 +79,35 @@
             transition: all 0.25s ease;
         }
 
-        .nav-link:hover, .nav-link.active {
+        .nav-link:focus:not(:focus-visible):not(.active):not(.show) {
+            background: transparent;
+            color: #64748b !important;
+            box-shadow: none;
+        }
+
+        .nav-link:hover,
+        .nav-link:focus-visible,
+        .nav-link.active,
+        .nav-link.show {
             background: linear-gradient(135deg, var(--primary), var(--secondary));
-            color: white !important;
+            color: #ffffff !important;
             box-shadow: 0 4px 15px rgba(14, 165, 233, 0.4);
+        }
+
+        .nav-link:hover i,
+        .nav-link:hover span:not(.badge),
+        .nav-link:focus-visible i,
+        .nav-link:focus-visible span:not(.badge),
+        .nav-link.active i,
+        .nav-link.active span:not(.badge),
+        .nav-link.show i,
+        .nav-link.show span:not(.badge) {
+            color: #ffffff !important;
+        }
+
+        .nav-link:focus-visible {
+            outline: 2px solid var(--primary-dark);
+            outline-offset: 2px;
         }
 
         
@@ -514,6 +539,32 @@
     border-radius: 10px;
 }
 
+.navbar-morador .nav-link:focus:not(:focus-visible):not(.active):not(.show) {
+    background: transparent;
+    color: #64748b !important;
+    box-shadow: none;
+}
+
+.navbar-morador .nav-link:hover,
+.navbar-morador .nav-link:focus-visible,
+.navbar-morador .nav-link.active,
+.navbar-morador .nav-link.show {
+    background: linear-gradient(135deg, var(--primary), var(--secondary));
+    color: #ffffff !important;
+    box-shadow: 0 4px 14px rgba(14, 165, 233, 0.36);
+}
+
+.navbar-morador .nav-link:hover i,
+.navbar-morador .nav-link:hover span:not(.badge),
+.navbar-morador .nav-link:focus-visible i,
+.navbar-morador .nav-link:focus-visible span:not(.badge),
+.navbar-morador .nav-link.active i,
+.navbar-morador .nav-link.active span:not(.badge),
+.navbar-morador .nav-link.show i,
+.navbar-morador .nav-link.show span:not(.badge) {
+    color: #ffffff !important;
+}
+
 .navbar-morador .nav-link .badge {
     font-size: 0.68rem;
     padding: 0.22em 0.48em;
@@ -650,26 +701,181 @@
     }
 }
 
-/* Mobile / Tablet colapsado (< 992px) */
-@media (max-width: 991.98px) {
-    .navbar-morador .navbar-collapse {
-        margin-top: 0.5rem;
-        padding-top: 0.5rem;
-        border-top: 1px solid rgba(148, 163, 184, 0.2);
-    }
+/* ==========================================================================
+   Gaveta Lateral Offcanvas Mobile / Tablet (< 992px) — Grade 2 Colunas
+   ========================================================================== */
+.offcanvas-backdrop {
+    z-index: 1045;
+}
 
-    .navbar-morador .nav-link {
-        width: 100%;
-        padding: 0.55rem 0.75rem !important;
-        margin: 2px 0;
-    }
+.morador-offcanvas {
+    width: min(86vw, 340px) !important;
+    height: 100dvh;
+    border-left: none;
+    box-shadow: -10px 0 36px rgba(15, 23, 42, 0.22);
+    z-index: 1050;
+    display: flex;
+    flex-direction: column;
+    background-color: #f8fafc;
+}
 
-    .navbar-morador .morador-dropdown-menu {
-        box-shadow: none;
-        border: 1px solid rgba(58, 137, 201, 0.12);
-        background: rgba(248, 250, 252, 0.95);
-        margin-top: 0.25rem;
-        margin-bottom: 0.35rem;
-    }
+.morador-offcanvas-header {
+    background: linear-gradient(135deg, var(--primary-dark), var(--primary));
+    color: #ffffff;
+    padding: 1rem 1rem 0.9rem;
+    flex-shrink: 0;
+}
+
+.morador-offcanvas-logo {
+    width: 30px;
+    height: 30px;
+    object-fit: contain;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.16);
+    padding: 3px;
+    flex-shrink: 0;
+}
+
+.morador-offcanvas-user {
+    border-top: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.morador-offcanvas-unit {
+    font-size: 0.76rem;
+    margin-top: 2px;
+}
+
+.morador-offcanvas-body {
+    padding: 0.95rem 0.85rem;
+    overflow-y: auto;
+    flex: 1 1 auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.morador-menu-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+}
+
+.morador-tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 0.45rem;
+    min-height: 90px;
+    padding: 0.85rem 0.55rem;
+    border-radius: 14px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    color: #1e293b;
+    text-decoration: none;
+    font-weight: 600;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+    transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.morador-tile:focus:not(:focus-visible):not(.active) {
+    background: #ffffff;
+    border-color: #e2e8f0;
+    color: #1e293b;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+.morador-tile:hover,
+.morador-tile:focus-visible {
+    background: #f0f9ff;
+    border-color: var(--primary);
+    color: #0f4c81;
+    box-shadow: 0 6px 16px rgba(58, 137, 201, 0.16);
+    transform: translateY(-1px);
+    text-decoration: none;
+}
+
+.morador-tile:focus-visible {
+    outline: 2px solid var(--primary-dark);
+    outline-offset: 2px;
+}
+
+.morador-tile-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(58, 137, 201, 0.12);
+    color: var(--primary-dark);
+    font-size: 1.2rem;
+    transition: background 0.16s ease, color 0.16s ease;
+}
+
+.morador-tile-icon-danger {
+    background: rgba(239, 68, 68, 0.12);
+    color: #dc2626;
+}
+
+.morador-tile-label {
+    font-size: 0.8rem;
+    line-height: 1.2;
+    color: inherit;
+    word-break: break-word;
+}
+
+.morador-tile.active,
+.morador-tile.active:hover,
+.morador-tile.active:focus-visible {
+    background: linear-gradient(135deg, var(--primary-dark), var(--primary));
+    border-color: transparent;
+    color: #ffffff !important;
+    box-shadow: 0 6px 18px rgba(14, 165, 233, 0.34);
+    transform: none;
+}
+
+.morador-tile.active .morador-tile-icon,
+.morador-tile.active:hover .morador-tile-icon,
+.morador-tile.active:focus-visible .morador-tile-icon {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff !important;
+}
+
+.morador-tile.active i,
+.morador-tile.active .morador-tile-label {
+    color: #ffffff !important;
+}
+
+.morador-tile-badge {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    min-width: 21px;
+    height: 21px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: #dc2626;
+    color: #ffffff;
+    border: 2px solid #ffffff;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 17px;
+    text-align: center;
+    box-shadow: 0 2px 6px rgba(220, 38, 38, 0.35);
+}
+
+.morador-offcanvas-footer {
+    flex-shrink: 0;
+    background: #ffffff;
+    border-top: 1px solid #e2e8f0;
+    padding: 0.85rem 0.9rem calc(0.85rem + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.05);
+}
+
+.morador-offcanvas-footer .btn-outline-primary.active {
+    background: linear-gradient(135deg, var(--primary-dark), var(--primary));
+    border-color: transparent;
+    color: #ffffff !important;
 }
 

@@ -49,10 +49,10 @@
                 </span>
                 {% endif %}
             </div>
-            <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Abrir menu">
+            <button class="navbar-toggler border-0 d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#moradorOffcanvasMenu" aria-controls="moradorOffcanvasMenu" aria-label="Abrir menu">
                 <span class="navbar-toggler-icon"></span>
             </button>
-            <div class="collapse navbar-collapse" id="navbarNav">
+            <div class="d-none d-lg-flex align-items-center flex-grow-1" id="navbarDesktop">
                 <ul class="navbar-nav me-auto align-items-lg-center">
                     <li class="nav-item">
                         <a class="nav-link {% if request.resolver_match.url_name == 'morador_home' %}active{% endif %}" href="{% url 'morador_home' %}">
@@ -133,7 +133,7 @@
                 </ul>
 
                 <!-- Bloco compacto do usuário (Desktop) -->
-                <div class="dropdown d-none d-lg-block ms-2 flex-shrink-0">
+                <div class="dropdown ms-2 flex-shrink-0">
                     <button class="btn morador-user-pill dropdown-toggle d-inline-flex align-items-center gap-2" type="button" id="menuUsuarioMorador" data-bs-toggle="dropdown" aria-expanded="false">
                         <i class="bi bi-person-circle fs-6"></i>
                         <span class="morador-user-name">{% if morador and morador.nome %}{{ morador.nome.split.0 }}{% else %}{{ request.user.first_name|default:request.user.username }}{% endif %}</span>
@@ -161,29 +161,130 @@
                         </li>
                     </ul>
                 </div>
-
-                <!-- Ações do usuário (Mobile / Tablet colapsado) -->
-                <div class="d-lg-none border-top mt-2 pt-2 pb-1">
-                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
-                        <span class="text-muted fw-semibold small">
-                            <i class="bi bi-person-circle me-1"></i>{% if morador and morador.nome %}{{ morador.nome|truncatewords:2 }}{% else %}{{ request.user.first_name|default:request.user.username }}{% endif %}
-                        </span>
-                        <div class="d-flex align-items-center gap-2">
-                            <a href="{% url 'editar_perfil_morador' %}" class="btn btn-outline-secondary btn-sm rounded-pill px-3">
-                                <i class="bi bi-person"></i> Meu Perfil
-                            </a>
-                            <form action="{% url 'logout' %}" method="post" class="d-inline m-0">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-outline-danger btn-sm rounded-pill px-3">
-                                    <i class="bi bi-box-arrow-right"></i> Sair
-                                </button>
-                            </form>
-                        </div>
-                    </div>
-                </div>
             </div>
         </div>
     </nav>
+
+    <!-- Gaveta Lateral Mobile / Tablet (< 992px) — Estilo App Moderno (Grade 2 Colunas) -->
+    <div class="offcanvas offcanvas-end morador-offcanvas d-lg-none" tabindex="-1" id="moradorOffcanvasMenu" aria-labelledby="moradorOffcanvasLabel">
+        <div class="offcanvas-header morador-offcanvas-header align-items-start">
+            <div class="min-w-0 flex-grow-1 pe-2">
+                <div class="d-flex align-items-center gap-2">
+                    {% if condominio_atual and condominio_atual.logo %}
+                    <img src="{{ condominio_atual.logo.url }}" alt="{{ condominio_atual.nome }}" class="morador-offcanvas-logo" onerror="this.style.display='none'">
+                    {% else %}
+                    <img src="/img/logo.ico" alt="Logo" class="morador-offcanvas-logo" onerror="this.style.display='none'">
+                    {% endif %}
+                    <h6 class="offcanvas-title fw-bold text-white mb-0 text-truncate" id="moradorOffcanvasLabel">
+                        {% if condominio_atual %}{{ condominio_atual.nome }}{% else %}Splash Residence Club{% endif %}
+                    </h6>
+                </div>
+                <div class="morador-offcanvas-user mt-2 pt-2">
+                    <div class="fw-semibold small text-white text-truncate">
+                        <i class="bi bi-person-circle me-1"></i>{% if morador and morador.nome %}{{ morador.nome }}{% else %}{{ request.user.get_full_name|default:request.user.username }}{% endif %}
+                    </div>
+                    {% if morador and morador.bloco or morador and morador.apartamento %}
+                    <div class="morador-offcanvas-unit text-white-85">
+                        {% if morador.bloco and morador.apartamento %}
+                            Bloco {{ morador.bloco }} · Apto {{ morador.apartamento }}
+                        {% elif morador.apartamento %}
+                            Apto {{ morador.apartamento }}
+                        {% elif morador.bloco %}
+                            Bloco {{ morador.bloco }}
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+            <button type="button" class="btn-close btn-close-white mt-1 flex-shrink-0" data-bs-dismiss="offcanvas" aria-label="Fechar menu"></button>
+        </div>
+
+        <div class="offcanvas-body morador-offcanvas-body">
+            <div class="morador-menu-grid" role="navigation" aria-label="Menu principal do morador">
+                <a href="{% url 'morador_home' %}" class="morador-tile {% if request.resolver_match.url_name == 'morador_home' %}active{% endif %}">
+                    <span class="morador-tile-icon"><i class="bi bi-house-heart-fill"></i></span>
+                    <span class="morador-tile-label">Início</span>
+                </a>
+
+                <a href="{% url 'morador_encomendas' %}" class="morador-tile {% if 'encomenda' in request.resolver_match.url_name %}active{% endif %}">
+                    <span class="morador-tile-icon"><i class="bi bi-box-seam-fill"></i></span>
+                    <span class="morador-tile-label">Encomendas</span>
+                </a>
+
+                <a href="{% url 'morador_solicitacoes' %}" class="morador-tile {% if 'solicitac' in request.resolver_match.url_name %}active{% endif %}">
+                    {% if notif_solicitacoes %}
+                        <span class="morador-tile-badge" data-badge-sync="solicitacoes">{{ notif_solicitacoes }}</span>
+                    {% endif %}
+                    <span class="morador-tile-icon"><i class="bi bi-clipboard2-check-fill"></i></span>
+                    <span class="morador-tile-label">Solicitações</span>
+                </a>
+
+                <a href="{% url 'morador_avisos' %}" class="morador-tile {% if request.resolver_match.url_name == 'morador_avisos' %}active{% endif %}">
+                    {% if avisos_nao_lidos > 0 %}
+                        <span class="morador-tile-badge" data-badge-sync="avisos">{{ avisos_nao_lidos }}</span>
+                    {% endif %}
+                    <span class="morador-tile-icon"><i class="bi bi-megaphone-fill"></i></span>
+                    <span class="morador-tile-label">Avisos</span>
+                </a>
+
+                <a href="{% url 'morador_reservas' %}" class="morador-tile {% if 'reserva' in request.resolver_match.url_name or 'areas' in request.resolver_match.url_name %}active{% endif %}">
+                    {% if notif_reservas %}
+                        <span class="morador-tile-badge" data-badge-sync="reservas">{{ notif_reservas }}</span>
+                    {% endif %}
+                    <span class="morador-tile-icon"><i class="bi bi-calendar-check-fill"></i></span>
+                    <span class="morador-tile-label">Reservas</span>
+                </a>
+
+                <a href="{% url 'morador_cobrancas' %}" class="morador-tile {% if request.resolver_match.url_name == 'morador_cobrancas' %}active{% endif %}">
+                    {% if cobrancas_pendentes_count > 0 %}
+                        <span class="morador-tile-badge" data-badge-sync="cobrancas">{{ cobrancas_pendentes_count }}</span>
+                    {% endif %}
+                    <span class="morador-tile-icon"><i class="bi bi-receipt"></i></span>
+                    <span class="morador-tile-label">Cobranças</span>
+                </a>
+
+                <a href="{% url 'morador_pautas_lista' %}" class="morador-tile {% if request.resolver_match.url_name == 'morador_pautas_lista' %}active{% endif %}">
+                    {% if votacoes_pendentes_count > 0 %}
+                        <span class="morador-tile-badge" data-badge-sync="votacoes">{{ votacoes_pendentes_count }}</span>
+                    {% endif %}
+                    <span class="morador-tile-icon"><i class="bi bi-ui-checks"></i></span>
+                    <span class="morador-tile-label">Votações</span>
+                </a>
+
+                <a href="{% url 'morador_mensagens' %}" class="morador-tile {% if request.resolver_match.url_name == 'morador_mensagens' %}active{% endif %}">
+                    {% if mensagens_nao_lidas > 0 %}
+                        <span class="morador-tile-badge" data-badge-sync="mensagens">{{ mensagens_nao_lidas }}</span>
+                    {% endif %}
+                    <span class="morador-tile-icon"><i class="bi bi-chat-dots-fill"></i></span>
+                    <span class="morador-tile-label">Mensagens</span>
+                </a>
+
+                <a href="{% url 'morador_ocorrencias' %}" class="morador-tile {% if request.resolver_match.url_name == 'morador_ocorrencias' %}active{% endif %}">
+                    <span class="morador-tile-icon morador-tile-icon-danger"><i class="bi bi-shield-exclamation"></i></span>
+                    <span class="morador-tile-label">Ocorrências</span>
+                </a>
+
+                <a href="{% url 'morador_feedback' %}" class="morador-tile {% if request.resolver_match.url_name == 'morador_feedback' %}active{% endif %}">
+                    <span class="morador-tile-icon"><i class="bi bi-chat-left-dots-fill"></i></span>
+                    <span class="morador-tile-label">Sugestões / Feedback</span>
+                </a>
+            </div>
+        </div>
+
+        <div class="morador-offcanvas-footer">
+            <div class="d-flex align-items-center gap-2">
+                <a href="{% url 'editar_perfil_morador' %}" class="btn btn-outline-primary btn-sm flex-fill rounded-pill fw-semibold py-2 {% if request.resolver_match.url_name == 'editar_perfil_morador' %}active{% endif %}">
+                    <i class="bi bi-person me-1"></i>Meu Perfil
+                </a>
+                <form action="{% url 'logout' %}" method="post" class="m-0 flex-fill">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-outline-danger btn-sm w-100 rounded-pill fw-semibold py-2">
+                        <i class="bi bi-box-arrow-right me-1"></i>Sair
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
 
     <div class="container main-container">
         {% if messages %}
