@@ -28,8 +28,6 @@ from .models import AreaComum, Condominio, Morador, Pauta, PushSubscription, Res
 
 def _is_subscription_gone(ex):
 
-    pass
-
     if ex.response is not None:
 
         if ex.response.status_code in (410, 404, 401):
@@ -44,29 +42,36 @@ def _is_subscription_gone(ex):
 
     return False
 
-def _enviar_push_thread(usuario_id, payload, inscricao_ids, em_thread=False):
 
-    from django.contrib.auth import get_user_model
+def _montar_payload_push(titulo, mensagem, link='/', icon=None, tag=None):
 
-    User = get_user_model()
+    dados = {
+        'titulo': titulo,
+        'mensagem': mensagem,
+        'link': link or '/',
+    }
+    if icon:
+        dados['icon'] = icon
+    if tag:
+        dados['tag'] = str(tag)
+    return json.dumps(dados)
+
+
+def _enviar_lote_push_worker(payload, inscricao_ids, em_thread=False):
+
+    sucessos = 0
+    falhas = 0
+    ids_para_deletar = []
 
     try:
 
-        try:
-
-            usuario = User.objects.get(id=usuario_id)
-
-        except User.DoesNotExist:
-
-            return
-
-        inscricoes = PushSubscription.objects.filter(id__in=inscricao_ids)
-
-        ids_para_deletar = []
-
-        sucessos = 0
+        inscricoes = list(
+            PushSubscription.objects.filter(id__in=inscricao_ids).select_related('usuario')
+        )
 
         for inscricao in inscricoes:
+
+            username = getattr(inscricao.usuario, 'username', str(inscricao.usuario_id))
 
             try:
 
@@ -98,41 +103,42 @@ def _enviar_push_thread(usuario_id, payload, inscricao_ids, em_thread=False):
 
                 sucessos += 1
 
-                print(f"  [+] PUSH OK -> {usuario.username} (endpoint ...{inscricao.endpoint[-30:]})")
+                print(f"  [+] PUSH OK -> {username} (endpoint ...{inscricao.endpoint[-30:]})")
 
             except WebPushException as ex:
+
+                falhas += 1
 
                 if _is_subscription_gone(ex):
 
                     ids_para_deletar.append(inscricao.id)
 
-                    print(f"  [x] EXPIRADA -> removendo inscrição de {usuario.username}")
+                    print(f"  [x] EXPIRADA -> removendo inscrição de {username}")
 
                 else:
 
-                    print(f"  [-] ERRO PUSH -> {usuario.username}: {repr(ex)}")
+                    print(f"  [-] ERRO PUSH -> {username}: {repr(ex)}")
 
             except Exception as ex:
 
-                error_name = type(ex).__name__
+                # Falhas transitórias de rede/timeout NÃO removem inscrições válidas
+                falhas += 1
 
-                if 'Timeout' in error_name or 'ConnectionError' in error_name:
-
-                    ids_para_deletar.append(inscricao.id)
-
-                    print(f"  [x] TIMEOUT/CONEXAO -> removendo inscrição de {usuario.username}")
-
-                else:
-
-                    print(f"  [-] ERRO GENÉRICO -> {usuario.username}: {repr(ex)}")
+                print(f"  [-] ERRO TRANSITÓRIO PUSH ({type(ex).__name__}) -> {username}: {repr(ex)}")
 
         if ids_para_deletar:
 
             deletados = PushSubscription.objects.filter(id__in=ids_para_deletar).delete()[0]
 
-            print(f"  [🧹] Limpeza: {deletados} inscrições expiradas removidas para {usuario.username}")
+            print(f"  [🧹] Limpeza: {deletados} inscrições expiradas removidas")
 
-        print(f"  [📊] Push finalizado: {sucessos} sucesso(s), {len(ids_para_deletar)} removida(s)")
+        print(f"  [📊] Push finalizado: {sucessos} sucesso(s), {falhas} falha(s), {len(ids_para_deletar)} removida(s)")
+
+        return {
+            'enviadas': sucessos,
+            'falhas': falhas,
+            'removidas': len(ids_para_deletar),
+        }
 
     finally:
 
@@ -170,62 +176,109 @@ def _usuario_pertence_condominio(usuario, condominio):
     return False
 
 
-def enviar_push_notification(usuario, title, body, icon='/static/img/icon-192.png', url='/', condominio=None):
+def _filtrar_usuario_ids_do_condominio(usuario_ids, condominio):
+    """
+    Valida pertencimento multi-tenant em lote (O(1) queries SQL),
+    evitando consultas N+1 quando houver centenas/milhares de destinatários.
+    """
+    if not usuario_ids or not condominio:
+        return set()
 
+    condominio_id = condominio.id if hasattr(condominio, 'id') else condominio
+    from django.contrib.auth import get_user_model
+    from .models import Porteiro, Sindico, Zelador
+
+    User = get_user_model()
+    ids_unicos = set(usuario_ids)
+
+    permitidos = set(
+        User.objects.filter(id__in=ids_unicos, condominios__id=condominio_id)
+        .values_list('id', flat=True)
+    )
+    restantes = ids_unicos - permitidos
+
+    if restantes:
+        permitidos.update(
+            Morador.objects.filter(usuario_id__in=restantes, condominio_id=condominio_id)
+            .values_list('usuario_id', flat=True)
+        )
+        restantes -= permitidos
+
+    if restantes:
+        permitidos.update(
+            Sindico.objects.filter(usuario_id__in=restantes, condominio_id=condominio_id)
+            .values_list('usuario_id', flat=True)
+        )
+        restantes -= permitidos
+
+    if restantes:
+        permitidos.update(
+            Porteiro.objects.filter(usuario_id__in=restantes, condominio_id=condominio_id)
+            .values_list('usuario_id', flat=True)
+        )
+        restantes -= permitidos
+
+    if restantes:
+        permitidos.update(
+            Zelador.objects.filter(usuario_id__in=restantes, condominio_id=condominio_id)
+            .values_list('usuario_id', flat=True)
+        )
+
+    return permitidos
+
+
+def disparar_push_em_lote(usuarios, titulo, mensagem, link='/', condominio=None, icon=None, tag=None):
+    """
+    Envia notificações WebPush para múltiplos usuários elegíveis usando consultas
+    agregadas (sem N+1) e no máximo 1 único worker/thread em background.
+    """
     vapid_private_key = getattr(settings, 'VAPID_PRIVATE_KEY', None)
-
     vapid_admin_email = getattr(settings, 'VAPID_ADMIN_EMAIL', None)
 
     if not vapid_private_key or not vapid_admin_email:
-
         return
 
-    if not usuario or not getattr(usuario, 'receber_push', False):
+    elegiveis_ids = []
+    vistos = set()
+    for usuario in (usuarios or []):
+        if not usuario or not getattr(usuario, 'id', None):
+            continue
+        if usuario.id in vistos:
+            continue
+        if not getattr(usuario, 'receber_push', False):
+            continue
+        vistos.add(usuario.id)
+        elegiveis_ids.append(usuario.id)
 
+    if not elegiveis_ids:
         return
 
-    if condominio is not None and not _usuario_pertence_condominio(usuario, condominio):
+    if condominio is not None:
+        permitidos = _filtrar_usuario_ids_do_condominio(elegiveis_ids, condominio)
+        elegiveis_ids = [uid for uid in elegiveis_ids if uid in permitidos]
+        if not elegiveis_ids:
+            return
 
-        return
-
-    payload = json.dumps({
-
-        'title': title,
-
-        'body': body,
-
-        'icon': icon,
-
-        'url': url
-
-    })
-
-    inscricao_ids = list(PushSubscription.objects.filter(usuario=usuario).values_list('id', flat=True))
-
+    inscricao_ids = list(
+        PushSubscription.objects.filter(usuario_id__in=elegiveis_ids).values_list('id', flat=True)
+    )
     if not inscricao_ids:
-
         return
+
+    payload = _montar_payload_push(titulo=titulo, mensagem=mensagem, link=link, icon=icon, tag=tag)
 
     if getattr(settings, 'WEBPUSH_ASYNC', True):
-
         t = threading.Thread(
-
-            target=_enviar_push_thread,
-
-            args=(usuario.id, payload, inscricao_ids, True),
-
-            daemon=True
-
+            target=_enviar_lote_push_worker,
+            args=(payload, inscricao_ids, True),
+            daemon=True,
         )
-
         t.start()
-
     else:
+        _enviar_lote_push_worker(payload, inscricao_ids, em_thread=False)
 
-        _enviar_push_thread(usuario.id, payload, inscricao_ids, em_thread=False)
 
-
-def disparar_push_individual(usuario, titulo, mensagem, link, condominio=None):
+def disparar_push_individual(usuario, titulo, mensagem, link='/', condominio=None, icon=None, tag=None):
 
     vapid_private_key = getattr(settings, 'VAPID_PRIVATE_KEY', None)
 
@@ -255,23 +308,15 @@ def disparar_push_individual(usuario, titulo, mensagem, link, condominio=None):
 
         return
 
-    payload = json.dumps({
-
-        'titulo': titulo,
-
-        'mensagem': mensagem,
-
-        'link': link
-
-    })
+    payload = _montar_payload_push(titulo=titulo, mensagem=mensagem, link=link, icon=icon, tag=tag)
 
     if getattr(settings, 'WEBPUSH_ASYNC', True):
 
         t = threading.Thread(
 
-            target=_enviar_push_thread,
+            target=_enviar_lote_push_worker,
 
-            args=(usuario.id, payload, inscricao_ids, True),
+            args=(payload, inscricao_ids, True),
 
             daemon=True
 
@@ -283,11 +328,70 @@ def disparar_push_individual(usuario, titulo, mensagem, link, condominio=None):
 
     else:
 
-        _enviar_push_thread(usuario.id, payload, inscricao_ids, em_thread=False)
+        _enviar_lote_push_worker(payload, inscricao_ids, em_thread=False)
 
         print("  Push executado de forma síncrona.")
 
     print("==========================================\n")
+
+
+def enviar_push_teste_usuario(usuario, endpoint=None, link='/'):
+    """
+    Executa envio síncrono de notificação de teste estritamente para inscrições
+    pertencentes ao próprio `usuario` (opcionalmente filtradas por `endpoint`).
+    """
+    vapid_private_key = getattr(settings, 'VAPID_PRIVATE_KEY', None)
+    vapid_admin_email = getattr(settings, 'VAPID_ADMIN_EMAIL', None)
+
+    if not vapid_private_key or not vapid_admin_email:
+        return {
+            'ok': False,
+            'status_code': 400,
+            'enviadas': 0,
+            'removidas': 0,
+            'mensagem': 'Serviço de notificações Push não está configurado no servidor.',
+        }
+
+    qs = PushSubscription.objects.filter(usuario=usuario)
+    if endpoint:
+        qs = qs.filter(endpoint=endpoint)
+
+    inscricao_ids = list(qs.values_list('id', flat=True))
+    if not inscricao_ids:
+        return {
+            'ok': False,
+            'status_code': 400,
+            'enviadas': 0,
+            'removidas': 0,
+            'mensagem': 'Nenhuma inscrição de notificação ativa encontrada para este usuário/dispositivo.',
+        }
+
+    payload = _montar_payload_push(
+        titulo='Notificação de Teste',
+        mensagem='Suas notificações push estão funcionando corretamente neste dispositivo!',
+        link=link,
+        tag='push-teste',
+    )
+    resultado = _enviar_lote_push_worker(payload, inscricao_ids, em_thread=False)
+    enviadas = resultado['enviadas']
+    removidas = resultado['removidas']
+
+    if enviadas > 0:
+        return {
+            'ok': True,
+            'status_code': 200,
+            'enviadas': enviadas,
+            'removidas': removidas,
+            'mensagem': 'Notificação de teste enviada com sucesso!',
+        }
+
+    return {
+        'ok': False,
+        'status_code': 502,
+        'enviadas': 0,
+        'removidas': removidas,
+        'mensagem': 'Não foi possível entregar a notificação de teste. Reative as notificações neste dispositivo e tente novamente.',
+    }
 
 
 def resolver_condominio_ativo(request):

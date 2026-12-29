@@ -1,4 +1,4 @@
-const CACHE_NAME = 'splash-rc-v9'; 
+const CACHE_NAME = 'splash-rc-v10'; 
 const ASSETS_TO_CACHE = [
     'https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css',
     'https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css',
@@ -64,37 +64,66 @@ self.addEventListener('push', event => {
     } catch (e) {
         data = { titulo: 'Notificação', mensagem: event.data.text() };
     }
-    
-    const titulo = data.titulo || "KS Tech - Condomínio";
+
+    const titulo = data.titulo || data.title || "KS Tech - Condomínio";
     const mensagem = data.mensagem || data.body || "Você tem um novo aviso no painel.";
     const url = data.link || data.url || "/";
+    const icon = data.icon || "/static/img/icon-192.png";
+    const options = {
+        body: mensagem,
+        icon: icon,
+        badge: '/static/img/icon-192.png',
+        vibrate: [200, 100, 200, 100, 200],
+        data: { url: url }
+    };
+    if (data.tag) {
+        options.tag = String(data.tag);
+        options.renotify = true;
+    }
 
     event.waitUntil(
-        self.registration.showNotification(titulo, {
-            body: mensagem,
-            icon: '/static/img/icon-192.png',
-            badge: '/static/img/icon-192.png',
-            vibrate: [200, 100, 200, 100, 200], 
-            data: { url: url }
-        })
+        self.registration.showNotification(titulo, options)
     );
 });
 
 
 self.addEventListener('notificationclick', event => {
     event.notification.close();
-    const urlToOpen = event.notification.data.url || '/';
+    const rawUrl = (event.notification.data && event.notification.data.url) || '/';
+    let targetUrl = self.location.origin + '/';
+    try {
+        const parsed = new URL(rawUrl, self.location.origin);
+        if (parsed.origin === self.location.origin) {
+            targetUrl = parsed.href;
+        }
+    } catch (e) {
+        targetUrl = self.location.origin + '/';
+    }
 
     event.waitUntil(
-        clients.matchAll({ type: 'window', includeUncontrolled: true }).then(windowClients => {
-            for (let i = 0; i < windowClients.length; i++) {
-                let client = windowClients[i];
-                if (client.url.includes(urlToOpen) && 'focus' in client) {
+        clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async windowClients => {
+            for (const client of windowClients) {
+                if (client.url === targetUrl && 'focus' in client) {
+                    return client.focus();
+                }
+            }
+            for (const client of windowClients) {
+                if (client.url && client.url.startsWith(self.location.origin) && 'focus' in client) {
+                    if ('navigate' in client) {
+                        try {
+                            await client.navigate(targetUrl);
+                            return client.focus();
+                        } catch (e) {
+                            if (clients.openWindow) {
+                                return clients.openWindow(targetUrl);
+                            }
+                        }
+                    }
                     return client.focus();
                 }
             }
             if (clients.openWindow) {
-                return clients.openWindow(urlToOpen);
+                return clients.openWindow(targetUrl);
             }
         })
     );

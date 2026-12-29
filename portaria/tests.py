@@ -149,6 +149,249 @@ class WebPushAutomatedTests(TestCase):
 
         self.assertEqual(mock_webpush.call_count, 1)
 
+    @override_settings(
+        WEBPUSH_ASYNC=False,
+        VAPID_PRIVATE_KEY='fake_vapid_private_key_for_test',
+        VAPID_ADMIN_EMAIL='mailto:teste@kstech.com',
+    )
+    @patch('pywebpush.webpush')
+    def test_erros_transitorios_nao_removem_subscricao_e_410_404_removem(self, mock_webpush):
+        from types import SimpleNamespace
+        from pywebpush import WebPushException
+
+        # 1) TimeoutError e ConnectionError NÃO podem apagar a inscrição
+        mock_webpush.side_effect = TimeoutError('read timed out')
+        disparar_push_individual(self.user, 'T1', 'Msg', '/morador/', condominio=self.cond_a)
+        self.assertTrue(PushSubscription.objects.filter(pk=self.inscricao.pk).exists())
+
+        mock_webpush.side_effect = ConnectionError('reset by peer')
+        disparar_push_individual(self.user, 'T2', 'Msg', '/morador/', condominio=self.cond_a)
+        self.assertTrue(PushSubscription.objects.filter(pk=self.inscricao.pk).exists())
+
+        # 2) HTTP 410 Gone DEVE remover a inscrição
+        ex_410 = WebPushException('Gone', response=SimpleNamespace(status_code=410))
+        mock_webpush.side_effect = ex_410
+        disparar_push_individual(self.user, 'T3', 'Msg', '/morador/', condominio=self.cond_a)
+        self.assertFalse(PushSubscription.objects.filter(pk=self.inscricao.pk).exists())
+
+        # 3) HTTP 404 Not Found DEVE remover a inscrição
+        sub_404 = PushSubscription.objects.create(
+            usuario=self.user,
+            endpoint='https://fcm.googleapis.com/fcm/send/gone-404',
+            p256dh='k404',
+            auth='a404',
+        )
+        ex_404 = WebPushException('Not Found', response=SimpleNamespace(status_code=404))
+        mock_webpush.side_effect = ex_404
+        disparar_push_individual(self.user, 'T4', 'Msg', '/morador/', condominio=self.cond_a)
+        self.assertFalse(PushSubscription.objects.filter(pk=sub_404.pk).exists())
+
+    def test_salvar_inscricao_push_transfere_endpoint_e_deduplica(self):
+        import json
+
+        endpoint_compartilhado = 'https://fcm.googleapis.com/fcm/send/shared-device-endpoint'
+        # Endpoint pertence a outro usuário + 2 duplicatas pré-existentes no mesmo usuário
+        PushSubscription.objects.create(
+            usuario=self.user_cond_b, endpoint=endpoint_compartilhado, p256dh='old_b', auth='old_b'
+        )
+        PushSubscription.objects.create(
+            usuario=self.user, endpoint=endpoint_compartilhado, p256dh='dup_1', auth='dup_1'
+        )
+        PushSubscription.objects.create(
+            usuario=self.user, endpoint=endpoint_compartilhado, p256dh='dup_2', auth='dup_2'
+        )
+
+        client = Client()
+        client.force_login(self.user)
+        resp = client.post(
+            reverse('salvar_inscricao_push'),
+            data=json.dumps({
+                'endpoint': endpoint_compartilhado,
+                'keys': {'p256dh': 'chave_nova', 'auth': 'auth_nova'},
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()['status'], 'ok')
+
+        # Removido do outro usuário e deduplicado para exatamente 1 registro do usuário atual
+        self.assertFalse(
+            PushSubscription.objects.filter(usuario=self.user_cond_b, endpoint=endpoint_compartilhado).exists()
+        )
+        subs_user = list(PushSubscription.objects.filter(usuario=self.user, endpoint=endpoint_compartilhado))
+        self.assertEqual(len(subs_user), 1)
+        self.assertEqual(subs_user[0].p256dh, 'chave_nova')
+        self.assertEqual(subs_user[0].auth, 'auth_nova')
+
+        # atualizar_preferencia_push: coerção segura de string 'false' e remoção opcional de endpoint
+        resp_pref = client.post(
+            reverse('atualizar_preferencia_push'),
+            data=json.dumps({'valor': 'false', 'endpoint': endpoint_compartilhado}),
+            content_type='application/json',
+        )
+        self.assertEqual(resp_pref.status_code, 200)
+        self.assertFalse(resp_pref.json()['receber_push'])
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.receber_push)
+        self.assertFalse(
+            PushSubscription.objects.filter(usuario=self.user, endpoint=endpoint_compartilhado).exists()
+        )
+
+    @override_settings(
+        VAPID_PRIVATE_KEY='fake_vapid_private_key_for_test',
+        VAPID_ADMIN_EMAIL='mailto:teste@kstech.com',
+    )
+    def test_disparar_push_em_lote_worker_unico_sem_n_mais_1_e_isolamento(self):
+        import json
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from .utils import disparar_push_em_lote
+
+        u2 = User.objects.create_user(username='lote_u2', password='123', receber_push=True)
+        u2.condominios.add(self.cond_a)
+        PushSubscription.objects.create(
+            usuario=u2, endpoint='https://fcm.googleapis.com/fcm/send/lote-u2', p256dh='k2', auth='a2'
+        )
+        u3 = User.objects.create_user(username='lote_u3', password='123', receber_push=True)
+        u3.condominios.add(self.cond_a)
+        PushSubscription.objects.create(
+            usuario=u3, endpoint='https://fcm.googleapis.com/fcm/send/lote-u3', p256dh='k3', auth='a3'
+        )
+        u_off = User.objects.create_user(username='lote_off', password='123', receber_push=False)
+        u_off.condominios.add(self.cond_a)
+        PushSubscription.objects.create(
+            usuario=u_off, endpoint='https://fcm.googleapis.com/fcm/send/lote-off', p256dh='ko', auth='ao'
+        )
+
+        destinatarios = [self.user, u2, u3, u_off, self.user_cond_b, self.user]
+
+        # 1) Modo assíncrono abre EXATAMENTE 1 thread para todos os destinatários
+        with override_settings(WEBPUSH_ASYNC=True), patch('portaria.utils.threading.Thread') as mock_thread:
+            disparar_push_em_lote(
+                usuarios=destinatarios,
+                titulo='Aviso Geral',
+                mensagem='Manutenção amanhã',
+                link='/morador/avisos/',
+                condominio=self.cond_a,
+                icon='/static/img/pwa/sindico-default-192.png',
+                tag='aviso-42',
+            )
+            self.assertEqual(mock_thread.call_count, 1)
+            mock_thread.return_value.start.assert_called_once()
+
+        # 2) Modo síncrono: envia apenas aos 3 elegíveis do cond_a com receber_push=True, payload com icon/tag e queries constantes
+        with override_settings(WEBPUSH_ASYNC=False), patch('pywebpush.webpush') as mock_wp:
+            with CaptureQueriesContext(connection) as queries:
+                disparar_push_em_lote(
+                    usuarios=destinatarios,
+                    titulo='Aviso Geral',
+                    mensagem='Manutenção amanhã',
+                    link='/morador/avisos/',
+                    condominio=self.cond_a,
+                    icon='/static/img/pwa/sindico-default-192.png',
+                    tag='aviso-42',
+                )
+            self.assertEqual(mock_wp.call_count, 3)
+            # Número constante de queries (validação em lote + 1 busca de inscrições + 1 worker select_related)
+            self.assertLessEqual(len(queries), 7)
+            payload_enviado = json.loads(mock_wp.call_args_list[0].kwargs['data'])
+            self.assertEqual(payload_enviado['icon'], '/static/img/pwa/sindico-default-192.png')
+            self.assertEqual(payload_enviado['tag'], 'aviso-42')
+            self.assertEqual(payload_enviado['link'], '/morador/avisos/')
+
+    @override_settings(
+        WEBPUSH_ASYNC=False,
+        VAPID_PRIVATE_KEY='fake_vapid_private_key_for_test',
+        VAPID_ADMIN_EMAIL='mailto:teste@kstech.com',
+    )
+    @patch('pywebpush.webpush')
+    def test_nova_cobranca_dispara_push_com_link_financeiro_valido(self, mock_webpush):
+        import json
+
+        sind_user = User.objects.create_user(
+            username='sind_cob_push', password='Password@123', tipo_usuario='sindico'
+        )
+        sind_user.condominios.add(self.cond_a)
+        Sindico.objects.create(usuario=sind_user, condominio=self.cond_a, nome='Síndico Fin')
+
+        morador_a = Morador.objects.create(
+            usuario=self.user, condominio=self.cond_a, nome='Morador Cobrança', bloco='A', apartamento='101'
+        )
+
+        client = Client()
+        client.force_login(sind_user)
+        resp = client.post(
+            reverse('sindico_financeiro'),
+            {
+                'action': 'criar_cobranca',
+                'morador_id': morador_a.id,
+                'descricao': 'Condomínio Janeiro',
+                'valor': '350.00',
+                'data_vencimento': '2027-01-10',
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(mock_webpush.call_count, 1)
+        payload = json.loads(mock_webpush.call_args.kwargs['data'])
+        self.assertEqual(payload['link'], '/morador/financeiro/')
+        self.assertEqual(payload['link'], reverse('morador_cobrancas'))
+
+    @override_settings(
+        VAPID_PRIVATE_KEY='fake_vapid_private_key_for_test',
+        VAPID_ADMIN_EMAIL='mailto:teste@kstech.com',
+    )
+    @patch('pywebpush.webpush')
+    def test_api_push_testar_auth_csrf_e_respostas(self, mock_webpush):
+        import json
+
+        url_testar = reverse('testar_push')
+
+        # 1) Anônimo redireciona para login
+        resp_anon = Client().post(url_testar)
+        self.assertEqual(resp_anon.status_code, 302)
+        self.assertIn(reverse('login'), resp_anon['Location'])
+
+        # 2) Autenticado sem token CSRF -> 403 Forbidden (proteção CSRF ativa)
+        client_csrf = Client(enforce_csrf_checks=True)
+        client_csrf.force_login(self.user)
+        resp_sem_csrf = client_csrf.post(url_testar)
+        self.assertEqual(resp_sem_csrf.status_code, 403)
+
+        # 3) Autenticado com CSRF e subscrição ativa -> 200 ok=True, enviadas=1
+        client_csrf.get(reverse('alterar_senha'))
+        csrf_token = client_csrf.cookies['csrftoken'].value
+        resp_ok = client_csrf.post(
+            url_testar,
+            data=json.dumps({'endpoint': self.inscricao.endpoint}),
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+        self.assertEqual(resp_ok.status_code, 200)
+        body_ok = resp_ok.json()
+        self.assertTrue(body_ok['ok'])
+        self.assertEqual(body_ok['enviadas'], 1)
+        self.assertEqual(mock_webpush.call_count, 1)
+
+        # 4) Tentativa de testar endpoint de OUTRO usuário -> 400 (anti-IDOR)
+        resp_outro = client_csrf.post(
+            url_testar,
+            data=json.dumps({'endpoint': self.inscricao_b.endpoint}),
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+        self.assertEqual(resp_outro.status_code, 400)
+        self.assertFalse(resp_outro.json()['ok'])
+        self.assertEqual(mock_webpush.call_count, 1)
+
+        # 5) Usuário sem nenhuma subscrição ativa -> 400
+        u_sem_sub = User.objects.create_user(username='sem_sub_teste', password='Password@123')
+        client_sem = Client()
+        client_sem.force_login(u_sem_sub)
+        resp_vazio = client_sem.post(url_testar)
+        self.assertEqual(resp_vazio.status_code, 400)
+        self.assertFalse(resp_vazio.json()['ok'])
+        self.assertEqual(resp_vazio.json()['enviadas'], 0)
+
 
 from datetime import timedelta
 from django.utils import timezone

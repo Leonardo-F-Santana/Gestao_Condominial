@@ -1300,11 +1300,27 @@ def atualizar_preferencia_push(request):
 
             data = json.loads(request.body)
 
-            valor = data.get('valor', False)
+            raw_valor = data.get('valor', False)
+
+            if isinstance(raw_valor, str):
+
+                valor = raw_valor.strip().lower() in ('true', '1', 'yes', 'on')
+
+            else:
+
+                valor = bool(raw_valor)
 
             request.user.receber_push = valor
 
             request.user.save(update_fields=['receber_push'])
+
+            if not valor:
+
+                endpoint = (data.get('endpoint') or '').strip()
+
+                if endpoint:
+
+                    PushSubscription.objects.filter(usuario=request.user, endpoint=endpoint).delete()
 
             return JsonResponse({'status': 'ok', 'receber_push': valor})
 

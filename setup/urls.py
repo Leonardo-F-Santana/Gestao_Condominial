@@ -58,6 +58,8 @@ from portaria.views import (
 
     remover_subscricao,
 
+    testar_push,
+
     liberar_acesso_reserva,
 
     manifest_dinamico
@@ -299,6 +301,8 @@ urlpatterns = [
     path('api/push/subscribe/', salvar_inscricao_push, name='salvar_inscricao_push'),
 
     path('api/push/unsubscribe/', remover_subscricao, name='remover_subscricao'),
+
+    path('api/push/testar/', testar_push, name='testar_push'),
 
     path('atualizar_preferencia_push/', atualizar_preferencia_push, name='atualizar_preferencia_push'),
 

@@ -26,11 +26,18 @@ from django.views.decorators.csrf import ensure_csrf_cookie, csrf_exempt
 
 from django.views.decorators.cache import never_cache
 
+from django.views.decorators.http import require_POST
+
 from django_ratelimit.decorators import ratelimit
 
 from .models import Visitante, Morador, Encomenda, Solicitacao, Notificacao, Sindico, Porteiro, Condominio, Mensagem, PushSubscription, Reserva
 
-from .utils import enviar_push_notification, disparar_push_individual, resolver_condominio_ativo
+from .utils import (
+    disparar_push_em_lote,
+    disparar_push_individual,
+    enviar_push_teste_usuario,
+    resolver_condominio_ativo,
+)
 
 try:
 
@@ -848,7 +855,9 @@ def registrar_visitante(request):
 
                 f'O visitante {nome_visitante} acabou de ser registrado.',
 
-                f'/morador/?visitante_id={visitante.id}'
+                f'/morador/?visitante_id={visitante.id}',
+
+                condominio=cond,
 
             )
 
@@ -952,7 +961,9 @@ def registrar_encomenda(request):
 
                     f'Uma nova encomenda ({volume}) chegou na portaria.',
 
-                    '/morador/encomendas/'
+                    '/morador/encomendas/',
+
+                    condominio=cond,
 
                 )
 
@@ -1176,7 +1187,9 @@ def registrar_solicitacao(request):
 
                 descricao[:50],
 
-                '/morador/solicitacoes/'
+                '/morador/solicitacoes/',
+
+                condominio=cond,
 
             )
 
@@ -1671,37 +1684,108 @@ def salvar_inscricao_push(request):
 
             data = json.loads(request.body)
 
-            endpoint = data.get('endpoint')
+            endpoint = (data.get('endpoint') or '').strip()
 
-            keys = data.get('keys', {})
+            keys = data.get('keys') or {}
 
-            p256dh = keys.get('p256dh')
+            p256dh = (keys.get('p256dh') or '').strip()
 
-            auth = keys.get('auth')
+            auth = (keys.get('auth') or '').strip()
 
             if endpoint and p256dh and auth:
 
-                PushSubscription.objects.update_or_create(
+                with transaction.atomic():
 
-                    usuario=request.user,
+                    # Impede vazamento em dispositivos compartilhados removendo mesmo endpoint de outros usuários
+                    PushSubscription.objects.filter(endpoint=endpoint).exclude(usuario=request.user).delete()
 
-                    endpoint=endpoint,
+                    # Deduplica eventuais registros repetidos para (usuario, endpoint) sem MultipleObjectsReturned
+                    existentes = list(
+                        PushSubscription.objects.filter(
+                            usuario=request.user, endpoint=endpoint
+                        ).order_by('id')
+                    )
 
-                    defaults={'p256dh': p256dh, 'auth': auth}
+                    if existentes:
 
-                )
+                        principal = existentes[0]
 
-                request.user.receber_push = True
+                        principal.p256dh = p256dh
 
-                request.user.save(update_fields=['receber_push'])
+                        principal.auth = auth
+
+                        principal.save(update_fields=['p256dh', 'auth'])
+
+                        if len(existentes) > 1:
+
+                            PushSubscription.objects.filter(
+                                id__in=[item.id for item in existentes[1:]]
+                            ).delete()
+
+                    else:
+
+                        PushSubscription.objects.create(
+                            usuario=request.user,
+                            endpoint=endpoint,
+                            p256dh=p256dh,
+                            auth=auth,
+                        )
+
+                    request.user.receber_push = True
+
+                    request.user.save(update_fields=['receber_push'])
 
                 return JsonResponse({'status': 'ok'})
 
-        except Exception as e:
+            return JsonResponse({'status': 'error', 'mensagem': 'Dados de inscrição push incompletos.'}, status=400)
 
-            pass
+        except json.JSONDecodeError:
+
+            return JsonResponse({'status': 'error', 'mensagem': 'Payload JSON inválido.'}, status=400)
+
+        except Exception:
+
+            logger.exception("Erro inesperado ao salvar inscrição WebPush para %s", request.user.username)
+
+            return JsonResponse({'status': 'error', 'mensagem': 'Erro interno ao salvar inscrição push.'}, status=500)
 
     return JsonResponse({'status': 'error'}, status=400)
+
+
+@login_required
+@require_POST
+def testar_push(request):
+    """
+    Dispara uma notificação WebPush de teste síncrona apenas para o usuário logado
+    (ou para um endpoint específico pertencente ao próprio usuário), com proteção CSRF padrão.
+    """
+    endpoint = None
+    if request.body:
+        try:
+            data = json.loads(request.body)
+            if isinstance(data, dict):
+                endpoint = (data.get('endpoint') or '').strip() or None
+        except json.JSONDecodeError:
+            return JsonResponse({'ok': False, 'enviadas': 0, 'mensagem': 'Payload JSON inválido.'}, status=400)
+
+    link_destino = '/'
+    tipo = getattr(request.user, 'tipo_usuario', '')
+    if tipo == 'sindico':
+        link_destino = '/sindico/painel/'
+    elif tipo == 'morador':
+        link_destino = '/morador/'
+    elif tipo == 'zelador':
+        link_destino = '/zelador/'
+
+    resultado = enviar_push_teste_usuario(request.user, endpoint=endpoint, link=link_destino)
+    return JsonResponse(
+        {
+            'ok': resultado['ok'],
+            'enviadas': resultado['enviadas'],
+            'mensagem': resultado['mensagem'],
+        },
+        status=resultado['status_code'],
+    )
 
 @csrf_exempt
 
@@ -2173,7 +2257,7 @@ def sindico_criar_pauta(request):
                 # Dispara notificações push apenas aos moradores elegíveis e aprovados do condomínio
                 try:
                     url_pautas = reverse('morador_pautas_lista')
-                    moradores_notificar = Morador.objects.filter(
+                    moradores_notificar = Morador.objects.select_related('usuario').filter(
                         condominio=cond,
                         status_aprovacao='APROVADO',
                         usuario__isnull=False,
@@ -2184,14 +2268,14 @@ def sindico_criar_pauta(request):
                         moradores_notificar = moradores_notificar.filter(
                             id__in=[m.id for m in dados['moradores_autorizados']]
                         )
-                    for m in moradores_notificar:
-                        disparar_push_individual(
-                            usuario=m.usuario,
-                            titulo="Nova Assembleia Digital",
-                            mensagem=f"Votação aberta: {pauta.titulo}",
-                            link=url_pautas,
-                            condominio=cond,
-                        )
+                    disparar_push_em_lote(
+                        usuarios=[m.usuario for m in moradores_notificar],
+                        titulo="Nova Assembleia Digital",
+                        mensagem=f"Votação aberta: {pauta.titulo}",
+                        link=url_pautas,
+                        condominio=cond,
+                        tag=f"pauta-{pauta.id}",
+                    )
                 except Exception as ex:
                     print("Erro ao disparar push:", ex)
 

@@ -18,15 +18,13 @@ from django.db.models import Sum, Q, Count
 
 import json
 
-from pywebpush import webpush, WebPushException
-
 from django.conf import settings
 
 from .models import Condominio, Sindico, Porteiro, Morador, Visitante, Encomenda, Solicitacao, Aviso, Notificacao, AreaComum, Reserva, Cobranca, Mensagem, Ocorrencia, PushSubscription, FeedbackMorador
 
 from django.core.exceptions import ValidationError
 
-from .utils import disparar_push_individual, resolver_condominio_ativo
+from .utils import disparar_push_em_lote, disparar_push_individual, resolver_condominio_ativo
 
 from .validators import validar_upload_documento, validar_upload_imagem, validar_upload_planilha
 
@@ -808,7 +806,9 @@ def responder_solicitacao_sindico(request, solicitacao_id):
 
                 mensagem=f"Sua solicitação #{solicitacao.id} foi respondida.",
 
-                link=f'/morador/solicitacoes/{solicitacao.id}/'
+                link=f'/morador/solicitacoes/{solicitacao.id}/',
+
+                condominio=condominio,
 
             )
 
@@ -910,7 +910,9 @@ def criar_aviso_sindico(request):
 
                 aviso.save()
 
-            moradores = Morador.objects.filter(condominio=condominio, usuario__isnull=False)
+            moradores = list(
+                Morador.objects.select_related('usuario').filter(condominio=condominio, usuario__isnull=False)
+            )
 
             notificacoes = [
 
@@ -930,21 +932,21 @@ def criar_aviso_sindico(request):
 
             Notificacao.objects.bulk_create(notificacoes)
 
-            for m in moradores:
+            disparar_push_em_lote(
 
-                if m.usuario and getattr(m.usuario, 'receber_push', False):
+                usuarios=[m.usuario for m in moradores if m.usuario],
 
-                    disparar_push_individual(
+                titulo=f'Novo Aviso: {titulo[:30]}',
 
-                        m.usuario,
+                mensagem=conteudo[:100],
 
-                        titulo=f'Novo Aviso: {titulo[:30]}',
+                link='/morador/avisos/',
 
-                        mensagem=conteudo[:100],
+                condominio=condominio,
 
-                        link='/morador/avisos/'
+                tag=f'aviso-{aviso.id}',
 
-                    )
+            )
 
             messages.success(request, f"Aviso '{titulo}' publicado!")
 
@@ -1576,7 +1578,9 @@ def aprovar_reserva_sindico(request, reserva_id):
 
             mensagem=f'Sua reserva de {reserva.area.nome} para {reserva.data.strftime("%d/%m")} foi aprovada!',
 
-            link='/morador/reservas/'
+            link='/morador/reservas/',
+
+            condominio=condominio,
 
         )
 
@@ -1636,7 +1640,9 @@ def recusar_reserva_sindico(request, reserva_id):
 
             mensagem=f'Sua reserva de {reserva.area.nome} para {reserva.data.strftime("%d/%m")} foi recusada.',
 
-            link='/morador/reservas/'
+            link='/morador/reservas/',
+
+            condominio=condominio,
 
         )
 
@@ -1728,7 +1734,9 @@ def financeiro_sindico(request):
 
                         mensagem=f"Foi gerada a cobrança '{descricao}' no valor de R$ {valor} com vencimento em {data_vencimento}.",
 
-                        link="/morador/cobrancas/"
+                        link="/morador/financeiro/",
+
+                        condominio=condominio,
 
                     )
 

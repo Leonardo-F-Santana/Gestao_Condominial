@@ -984,7 +984,8 @@ def notificar_zelador_nova_os(sender, instance, created, **kwargs):
                 zelador,
                 titulo='🔧 Nova Ordem de Serviço',
                 mensagem=f'{instance.titulo}',
-                link='/zelador/os/'
+                link='/zelador/os/',
+                condominio=instance.condominio,
             )
 
 @receiver(post_save, sender=DocumentoCondominio)
