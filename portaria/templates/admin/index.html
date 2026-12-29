@@ -7,15 +7,12 @@
 
 {% block content %}
 <style>
-    
-
     .ks-dashboard {
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif;
         max-width: 1200px;
         padding: 0.5rem 0;
     }
 
-    
     .ks-section {
         margin-bottom: 1.75rem;
     }
@@ -26,7 +23,7 @@
         font-size: 1rem;
         font-weight: 700;
         letter-spacing: 0.02em;
-        color: #f8fafc;
+        color: #0f172a;
         display: flex;
         align-items: center;
         gap: 0.5rem;
@@ -34,16 +31,15 @@
     }
     .ks-section-title .material-symbols-outlined {
         font-size: 1.15rem;
-        color: #60a5fa;
+        color: #2563eb;
     }
     .ks-section-subtitle {
         font-size: 0.78rem;
-        color: #94a3b8;
+        color: #64748b;
         margin: 0;
         padding-left: 1.65rem;
     }
 
-    
     .ks-grid {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
@@ -93,7 +89,7 @@
         justify-content: center;
         flex-shrink: 0;
         background: #eff6ff;
-        color: #3b82f6;
+        color: #2563eb;
         font-size: 1.5rem;
     }
     .ks-card-icon.green  { background: #dcfce7; color: #16a34a; }
@@ -112,10 +108,9 @@
         margin-top: 3px;
     }
 
-    
     .ks-tipo-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
         gap: 0.85rem;
     }
     .ks-tipo-card {
@@ -143,10 +138,9 @@
         margin-top: 3px;
     }
 
-    
     .ks-actions {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
         gap: 1rem;
     }
     .ks-action-btn {
@@ -156,9 +150,9 @@
         padding: 1rem 1.25rem;
         border-radius: 12px;
         border: 1.5px solid #3b82f6;
-        background: transparent;
+        background: #ffffff;
         text-decoration: none !important;
-        color: #f8fafc !important;
+        color: #0f172a !important;
         font-weight: 600;
         font-size: 0.88rem;
         transition: all 0.25s ease;
@@ -178,8 +172,8 @@
         align-items: center;
         justify-content: center;
         font-size: 1.2rem;
-        background: rgba(59, 130, 246, 0.15);
-        color: #60a5fa;
+        background: rgba(59, 130, 246, 0.12);
+        color: #2563eb;
         transition: all 0.25s ease;
     }
     .ks-action-btn:hover .ks-action-icon {
@@ -187,28 +181,53 @@
         color: #ffffff;
     }
 
-    
     .ks-separator {
         border: none;
-        border-top: 1px solid #1e293b;
+        border-top: 1px solid #e2e8f0;
         margin: 0.5rem 0;
     }
 
-    
-    @media (prefers-color-scheme: light) {
-        .ks-section-title { color: #0f172a; }
-        .ks-section-title .material-symbols-outlined { color: #3b82f6; }
-        .ks-section-subtitle { color: #64748b; }
-        .ks-action-btn { color: #1e293b !important; }
-        .ks-separator { border-top-color: #e2e8f0; }
+    /* Respeita explicitamente o alternador .dark do Unfold */
+    .dark .ks-section-title { color: #f8fafc; }
+    .dark .ks-section-title .material-symbols-outlined { color: #60a5fa; }
+    .dark .ks-section-subtitle { color: #94a3b8; }
+    .dark .ks-card,
+    .dark .ks-tipo-card {
+        background: #1e293b;
+        border-color: #334155;
+        box-shadow: 0 2px 10px rgba(2, 6, 23, 0.25);
+    }
+    .dark .ks-card-value,
+    .dark .ks-tipo-value {
+        color: #f8fafc;
+    }
+    .dark .ks-card-label,
+    .dark .ks-tipo-label {
+        color: #94a3b8;
+    }
+    .dark .ks-card-icon {
+        background: rgba(59, 130, 246, 0.18);
+        color: #60a5fa;
+    }
+    .dark .ks-card-icon.green  { background: rgba(34, 197, 94, 0.18); color: #4ade80; }
+    .dark .ks-card-icon.purple { background: rgba(139, 92, 246, 0.18); color: #c4b5fd; }
+    .dark .ks-card-icon.amber  { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+    .dark .ks-action-btn {
+        background: #1e293b;
+        border-color: #3b82f6;
+        color: #f8fafc !important;
+    }
+    .dark .ks-action-icon {
+        background: rgba(59, 130, 246, 0.18);
+        color: #60a5fa;
+    }
+    .dark .ks-separator {
+        border-top-color: #334155;
     }
 </style>
 
 <div class="ks-dashboard">
 
-    
-    
-    
     <div class="ks-section">
         <div class="ks-section-header">
             <h3 class="ks-section-title">
@@ -259,21 +278,22 @@
 
     <hr class="ks-separator">
 
-    
-    
-    
     <div class="ks-section">
         <div class="ks-section-header">
             <h3 class="ks-section-title">
                 <span class="material-symbols-outlined">pie_chart</span>
                 Usuários por Tipo
             </h3>
-            <p class="ks-section-subtitle">Distribuição de contas ativas no sistema por perfil de acesso</p>
+            <p class="ks-section-subtitle">Distribuição de contas no sistema por perfil de acesso</p>
         </div>
         <div class="ks-tipo-grid">
             <div class="ks-tipo-card">
                 <div class="ks-tipo-value">{{ total_sindicos }}</div>
                 <div class="ks-tipo-label">Síndicos</div>
+            </div>
+            <div class="ks-tipo-card">
+                <div class="ks-tipo-value">{{ total_zeladores }}</div>
+                <div class="ks-tipo-label">Zeladores</div>
             </div>
             <div class="ks-tipo-card">
                 <div class="ks-tipo-value">{{ total_porteiros }}</div>
@@ -292,41 +312,32 @@
 
     <hr class="ks-separator">
 
-    
-    
-    
     <div class="ks-section">
         <div class="ks-section-header">
             <h3 class="ks-section-title">
                 <span class="material-symbols-outlined">bolt</span>
                 Acessos Rápidos
             </h3>
-            <p class="ks-section-subtitle">Atalhos para as ações mais utilizadas na gestão de locatários</p>
+            <p class="ks-section-subtitle">Atalhos diretos para cadastros frequentes do SaaS</p>
         </div>
         <div class="ks-actions">
-            <a href="/admin/portaria/condominio/add/" class="ks-action-btn">
+            <a href="{% url 'admin:portaria_condominio_add' %}" class="ks-action-btn">
                 <div class="ks-action-icon">
                     <span class="material-symbols-outlined">add_business</span>
                 </div>
-                Adicionar Novo Condomínio
+                Novo Condomínio
             </a>
-            <a href="/admin/portaria/customuser/?is_active__exact=1" class="ks-action-btn">
+            <a href="{% url 'admin:portaria_sindico_add' %}" class="ks-action-btn">
                 <div class="ks-action-icon">
-                    <span class="material-symbols-outlined">group</span>
+                    <span class="material-symbols-outlined">admin_panel_settings</span>
                 </div>
-                Listar Usuários Ativos
+                Novo Síndico
             </a>
-            <a href="/admin/portaria/customuser/add/" class="ks-action-btn">
+            <a href="{% url 'admin:portaria_customuser_add' %}" class="ks-action-btn">
                 <div class="ks-action-icon">
                     <span class="material-symbols-outlined">person_add</span>
                 </div>
-                Criar Novo Usuário
-            </a>
-            <a href="/admin/portaria/condominio/" class="ks-action-btn">
-                <div class="ks-action-icon">
-                    <span class="material-symbols-outlined">list</span>
-                </div>
-                Todos os Condomínios
+                Novo Usuário
             </a>
         </div>
     </div>

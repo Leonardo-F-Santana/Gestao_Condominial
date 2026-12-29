@@ -20,6 +20,8 @@ def dashboard_callback(request, context):
 
         "total_sindicos": User.objects.filter(tipo_usuario='sindico').count(),
 
+        "total_zeladores": User.objects.filter(tipo_usuario='zelador').count(),
+
         "total_porteiros": User.objects.filter(tipo_usuario='porteiro').count(),
 
         "total_moradores_user": User.objects.filter(tipo_usuario='morador').count(),

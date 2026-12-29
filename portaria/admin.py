@@ -1,10 +1,12 @@
-from django.contrib import admin
+from django.contrib import admin, messages
 
 from django.contrib.auth import get_user_model
 
 from django.contrib.auth.models import Group
 
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin, GroupAdmin as BaseGroupAdmin
+
+from django.urls import reverse
 
 from django.utils.html import format_html
 
@@ -36,9 +38,8 @@ from .validators import validar_upload_documento, validar_upload_imagem
 def _renderizar_preview_pwa_usuario(usuario):
     if not usuario or not getattr(usuario, 'pk', None) or not getattr(usuario, 'pwa_token', None):
         return format_html(
-            '<span style="color:#94a3b8;font-size:12px;">'
-            'Pré-visualização disponível após salvar (padrão automático: KS Gestão).'
-            '</span>'
+            '<span style="color:#94a3b8;font-size:12px;">{}</span>',
+            'Pré-visualização disponível após salvar (padrão automático: KS Gestão).',
         )
     branding = usuario.get_pwa_branding()
     origem = 'Personalizado' if branding['has_custom_logo'] else 'Padrão (KS Gestão)'
@@ -158,6 +159,17 @@ class MoradorInline(StackedInline):
 
     autocomplete_fields = ['condominio']
 
+    verbose_name = "Ficha de Morador"
+
+    verbose_name_plural = "Ficha de Morador"
+
+
+class MoradorSindicoInline(MoradorInline):
+
+    verbose_name = "Ficha de Morador (opcional)"
+
+    verbose_name_plural = "Ficha de Morador (opcional — preencha apenas se o síndico também morar no condomínio)"
+
 class SindicoUserInline(TabularInline):
 
     model = User.condominios.through
@@ -256,7 +268,7 @@ class UserAdmin(BaseUserAdmin, ModelAdmin):
 
     change_password_form = AdminPasswordChangeForm
 
-    filter_horizontal = ('groups', 'condominios')
+    filter_horizontal = ('condominios',)
 
     list_display = ('username', 'get_nome_completo', 'email', 'tipo_usuario', 'get_condominios_list', 'is_active')
 
@@ -268,106 +280,56 @@ class UserAdmin(BaseUserAdmin, ModelAdmin):
 
     inlines = [MoradorInline]
 
+    readonly_fields = ('last_login', 'date_joined')
+
     fieldsets = (
 
-        (None, {'fields': ('username', 'password')}),
+        ('Identificação e Contato', {
+            'fields': ('username', 'first_name', 'last_name', 'email', 'is_active', 'password'),
+        }),
 
-        ('Classificação', {'fields': ('tipo_usuario', 'condominios')}),
+        ('Função e Acesso', {
+            'fields': ('tipo_usuario', 'condominios'),
+        }),
 
-        ('Personalização do PWA (Síndico)', {'fields': ('pwa_nome', 'pwa_logo', 'pwa_icon_preview')}),
-
-        ('Informações Pessoais', {'fields': ('first_name', 'last_name', 'email')}),
-
-        ('Permissões', {'fields': ('is_active', 'is_staff', 'is_superuser', 'groups', 'user_permissions')}),
-
-        ('Datas', {'fields': ('last_login', 'date_joined')}),
+        ('Informações do Sistema', {
+            'classes': ('collapse',),
+            'fields': ('receber_push', 'last_login', 'date_joined'),
+        }),
 
     )
 
     add_fieldsets = (
 
-        (None, {
-
+        ('Identificação e Contato', {
             'classes': ('wide',),
-
-            'fields': ('username', 'password1', 'password2'),
-
+            'fields': ('username', 'first_name', 'last_name', 'email', 'password1', 'password2'),
         }),
 
-        ('Classificação', {
-
+        ('Função e Acesso', {
             'classes': ('wide',),
-
             'fields': ('tipo_usuario', 'condominios'),
-
-        }),
-
-        ('Personalização do PWA (Síndico)', {
-
-            'classes': ('wide',),
-
-            'fields': ('pwa_nome', 'pwa_logo'),
-
         }),
 
     )
 
-    def pwa_icon_preview(self, obj):
+    def get_inline_instances(self, request, obj=None):
 
-        return _renderizar_preview_pwa_usuario(obj)
+        if obj is None:
 
-    pwa_icon_preview.short_description = 'Prévia do Ícone PWA'
+            return []
 
-    def get_readonly_fields(self, request, obj=None):
+        tem_morador = Morador.objects.filter(usuario=obj).exists()
 
-        readonly = list(super().get_readonly_fields(request, obj=obj))
+        if obj.tipo_usuario == 'sindico':
 
-        if request.user.is_superuser and 'pwa_icon_preview' not in readonly:
+            return [MoradorSindicoInline(self.model, self.admin_site)]
 
-            readonly.append('pwa_icon_preview')
+        if obj.tipo_usuario == 'morador' or tem_morador:
 
-        return tuple(readonly)
+            return [MoradorInline(self.model, self.admin_site)]
 
-    def get_fieldsets(self, request, obj=None):
-
-        fieldsets = super().get_fieldsets(request, obj=obj)
-
-        if request.user.is_superuser:
-
-            return fieldsets
-
-        return tuple(
-            (name, opts) for name, opts in fieldsets
-            if name != 'Personalização do PWA (Síndico)'
-        )
-
-    def get_form(self, request, obj=None, **kwargs):
-
-        if not request.user.is_superuser:
-
-            exclude = list(kwargs.get('exclude') or [])
-
-            for campo in ('pwa_nome', 'pwa_logo'):
-
-                if campo not in exclude:
-
-                    exclude.append(campo)
-
-            kwargs['exclude'] = exclude
-
-        return super().get_form(request, obj=obj, **kwargs)
-
-    def formfield_for_dbfield(self, db_field, request, **kwargs):
-
-        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
-
-        if db_field.name == 'pwa_logo' and formfield is not None:
-
-            if validar_logo_pwa_sindico not in formfield.validators:
-
-                formfield.validators.append(validar_logo_pwa_sindico)
-
-        return formfield
+        return []
 
     def get_condominios_list(self, obj):
 
@@ -404,35 +366,117 @@ class UserAdmin(BaseUserAdmin, ModelAdmin):
 
         return qs.none()
 
+    def save_model(self, request, obj, form, change):
+
+        prev_tipo = None
+
+        if change and obj.pk:
+
+            prev_tipo = User.objects.filter(pk=obj.pk).values_list('tipo_usuario', flat=True).first()
+
+            if prev_tipo == 'admin' and obj.tipo_usuario != 'admin':
+
+                if obj.pk == request.user.pk:
+
+                    obj.tipo_usuario = 'admin'
+
+                    obj.is_staff = True
+
+                    obj.is_superuser = True
+
+                    messages.warning(
+                        request,
+                        "Não é possível rebaixar sua própria conta de Administrador SaaS para evitar bloqueio acidental.",
+                    )
+
+                else:
+
+                    obj.is_staff = False
+
+                    obj.is_superuser = False
+
+        obj._prev_tipo_usuario = prev_tipo
+
+        super().save_model(request, obj, form, change)
+
+        if change and prev_tipo == 'sindico' and obj.tipo_usuario != 'sindico':
+
+            Sindico.objects.filter(usuario=obj).delete()
+
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
         obj = form.instance
-        if obj.tipo_usuario == 'morador':
-            for cond in obj.condominios.all():
-                if not Morador.objects.filter(usuario=obj, condominio=cond).exists():
+        cond_ids = list(obj.condominios.values_list('id', flat=True))
+        cond_principal = obj.condominios.first()
+        nome_completo = (obj.get_full_name() or obj.first_name or obj.username).strip()
+        changed_data = set(getattr(form, 'changed_data', []) or [])
+
+        if obj.tipo_usuario == 'sindico':
+            if cond_principal:
+                sindico_perfil = Sindico.objects.filter(usuario=obj).first()
+                if sindico_perfil is None:
+                    Sindico.objects.create(
+                        usuario=obj,
+                        condominio=cond_principal,
+                        nome=nome_completo,
+                    )
+                elif sindico_perfil.condominio_id not in cond_ids:
+                    sindico_perfil.condominio = cond_principal
+                    sindico_perfil.save(update_fields=['condominio'])
+
+            morador_sindico = Morador.objects.filter(usuario=obj).first()
+            if morador_sindico and morador_sindico.condominio_id:
+                obj.condominios.add(morador_sindico.condominio)
+
+        elif obj.tipo_usuario == 'morador':
+            morador_perfil = Morador.objects.filter(usuario=obj).first()
+            if morador_perfil is None:
+                if cond_principal:
                     Morador.objects.create(
                         usuario=obj,
-                        condominio=cond,
-                        nome=obj.first_name or obj.username,
-                        email=obj.email,
-                        apartamento='N/A'
+                        condominio=cond_principal,
+                        nome=nome_completo,
+                        email=obj.email or '',
+                        apartamento='N/A',
                     )
+            else:
+                atualizar = []
+                if 'condominios' in changed_data and cond_principal and morador_perfil.condominio_id != cond_principal.id:
+                    morador_perfil.condominio = cond_principal
+                    atualizar.append('condominio')
+                elif morador_perfil.condominio_id and morador_perfil.condominio_id not in cond_ids:
+                    obj.condominios.set([morador_perfil.condominio])
+                if 'email' in changed_data and obj.email and morador_perfil.email != obj.email:
+                    morador_perfil.email = obj.email
+                    atualizar.append('email')
+                if atualizar:
+                    morador_perfil.save(update_fields=atualizar)
+
         elif obj.tipo_usuario == 'porteiro':
-            for cond in obj.condominios.all():
-                if not Porteiro.objects.filter(usuario=obj, condominio=cond).exists():
+            if cond_principal:
+                porteiro_perfil = Porteiro.objects.filter(usuario=obj).first()
+                if porteiro_perfil is None:
                     Porteiro.objects.create(
                         usuario=obj,
-                        condominio=cond,
-                        nome=obj.first_name or obj.username
+                        condominio=cond_principal,
+                        nome=nome_completo,
                     )
+                elif porteiro_perfil.condominio_id != cond_principal.id:
+                    porteiro_perfil.condominio = cond_principal
+                    porteiro_perfil.save(update_fields=['condominio'])
+
         elif obj.tipo_usuario == 'zelador':
-            for cond in obj.condominios.all():
-                if not Zelador.objects.filter(usuario=obj, condominio=cond).exists():
+            if cond_principal:
+                zelador_perfil = Zelador.objects.filter(usuario=obj).first()
+                if zelador_perfil is None:
                     Zelador.objects.create(
                         usuario=obj,
-                        condominio=cond,
-                        nome=obj.first_name or obj.username
+                        condominio=cond_principal,
+                        nome=nome_completo,
                     )
+                elif zelador_perfil.condominio_id != cond_principal.id:
+                    zelador_perfil.condominio = cond_principal
+                    zelador_perfil.save(update_fields=['condominio'])
 
 @admin.register(Group)
 
@@ -474,13 +518,92 @@ class CondominioAdmin(ModelAdmin):
 
     list_editable = ()
 
+    readonly_fields = ('data_criacao', 'codigo_convite', 'link_convite_moradores')
+
+    fieldsets = (
+
+        ('Dados do Condomínio', {
+            'fields': ('nome', 'cnpj', 'endereco', 'telefone', 'email', 'ativo', 'data_criacao'),
+        }),
+
+        ('Identidade Visual (PWA dos Moradores)', {
+            'fields': ('logo',),
+        }),
+
+        ('Link de Convite para Moradores', {
+            'fields': ('codigo_convite', 'link_convite_moradores'),
+        }),
+
+    )
+
     inlines = [SindicoUserInline, ZeladorUserInline, PorteiroUserInline, MoradorUserInline, DocumentoInline]
 
     def formfield_for_dbfield(self, db_field, request, **kwargs):
 
         formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
 
-        return _aplicar_validador_upload_field(db_field, formfield)
+        formfield = _aplicar_validador_upload_field(db_field, formfield)
+
+        if db_field.name == 'logo' and formfield is not None:
+
+            formfield.help_text = (
+                "Opcional. O nome e a logo deste condomínio são usados automaticamente "
+                "no app (PWA) dos moradores, no link de cadastro e em documentos oficiais (PNG, JPG ou WebP)."
+            )
+
+        return formfield
+
+    def link_convite_moradores(self, obj):
+
+        if not obj or not obj.pk or not getattr(obj, 'codigo_convite', None):
+
+            return format_html(
+                '<span style="color:#64748b;font-size:13px;">{}</span>',
+                'Salve o condomínio primeiro para gerar o link de convite e habilitar o botão de cópia.',
+            )
+
+        caminho = reverse('cadastro_morador', kwargs={'codigo_convite': obj.codigo_convite})
+
+        onclick_js = (
+            "(function(btn){"
+            "var url=window.location.origin+btn.getAttribute('data-convite-path');"
+            "var marcar=function(){btn.textContent='Link copiado!';"
+            "setTimeout(function(){btn.textContent='Copiar link';},2000);};"
+            "if(navigator.clipboard&&navigator.clipboard.writeText){"
+            "navigator.clipboard.writeText(url).then(marcar).catch(function(){"
+            "var ta=document.createElement('textarea');ta.value=url;"
+            "ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0';"
+            "document.body.appendChild(ta);ta.select();document.execCommand('copy');"
+            "document.body.removeChild(ta);marcar();});"
+            "}else{"
+            "var ta=document.createElement('textarea');ta.value=url;"
+            "ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0';"
+            "document.body.appendChild(ta);ta.select();document.execCommand('copy');"
+            "document.body.removeChild(ta);marcar();}"
+            "})(this)"
+        )
+
+        return format_html(
+            '<div style="display:flex;flex-direction:column;gap:8px;max-width:680px;">'
+            '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">'
+            '<code style="padding:6px 10px;border-radius:8px;background:rgba(148,163,184,0.16);'
+            'font-size:13px;word-break:break-all;">{}</code>'
+            '<button type="button" data-convite-path="{}" onclick="{}" '
+            'style="padding:6px 12px;border-radius:8px;border:1px solid #3b82f6;'
+            'background:#2563eb;color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;">'
+            'Copiar link</button>'
+            '</div>'
+            '<span style="color:#64748b;font-size:12px;">'
+            'Compartilhe este link com os moradores para cadastro e instalação do app do condomínio. '
+            'O código de convite é fixo e somente leitura para não invalidar convites já distribuídos.'
+            '</span>'
+            '</div>',
+            caminho,
+            caminho,
+            onclick_js,
+        )
+
+    link_convite_moradores.short_description = 'Link de Cadastro (Moradores)'
 
     def get_status_ativo(self, obj):
 
@@ -507,6 +630,8 @@ class SindicoAdmin(TenantAdminMixin, ModelAdmin):
     form = SindicoAdminForm
 
     list_display = ('nome', 'usuario', 'telefone', 'get_condominios')
+
+    list_filter = ('condominio',)
 
     search_fields = ('nome', 'usuario__username')
 
@@ -566,6 +691,20 @@ class SindicoAdmin(TenantAdminMixin, ModelAdmin):
 
         super().save_model(request, obj, form, change)
 
+        if obj.usuario_id:
+
+            usuario = obj.usuario
+
+            if usuario.tipo_usuario not in ('sindico', 'admin'):
+
+                usuario.tipo_usuario = 'sindico'
+
+                usuario.save(update_fields=['tipo_usuario'])
+
+            if obj.condominio_id:
+
+                usuario.condominios.add(obj.condominio)
+
         if request.user.is_superuser and hasattr(form, 'save_pwa_branding'):
 
             form.save_pwa_branding(obj)
@@ -588,6 +727,30 @@ class ZeladorAdmin(TenantAdminMixin, ModelAdmin):
 
     autocomplete_fields = ('usuario', 'condominio')
 
+    def save_model(self, request, obj, form, change):
+
+        super().save_model(request, obj, form, change)
+
+        if obj.usuario_id:
+
+            usuario = obj.usuario
+
+            if usuario.tipo_usuario not in ('zelador', 'admin'):
+
+                usuario.tipo_usuario = 'zelador'
+
+                usuario.save(update_fields=['tipo_usuario'])
+
+            if obj.condominio_id:
+
+                if usuario.tipo_usuario == 'admin':
+
+                    usuario.condominios.add(obj.condominio)
+
+                else:
+
+                    usuario.condominios.set([obj.condominio])
+
 @admin.register(Porteiro)
 
 class PorteiroAdmin(TenantAdminMixin, ModelAdmin):
@@ -599,6 +762,30 @@ class PorteiroAdmin(TenantAdminMixin, ModelAdmin):
     search_fields = ('nome', 'usuario__username', 'condominio__nome')
 
     autocomplete_fields = ('usuario', 'condominio')
+
+    def save_model(self, request, obj, form, change):
+
+        super().save_model(request, obj, form, change)
+
+        if obj.usuario_id:
+
+            usuario = obj.usuario
+
+            if usuario.tipo_usuario not in ('porteiro', 'admin'):
+
+                usuario.tipo_usuario = 'porteiro'
+
+                usuario.save(update_fields=['tipo_usuario'])
+
+            if obj.condominio_id:
+
+                if usuario.tipo_usuario == 'admin':
+
+                    usuario.condominios.add(obj.condominio)
+
+                else:
+
+                    usuario.condominios.set([obj.condominio])
 
 class MoradorResource(resources.ModelResource):
 
@@ -644,6 +831,8 @@ class MoradorAdmin(TenantAdminMixin, ModelAdmin):
 
     def save_model(self, request, obj, form, change):
 
+        criou_usuario_auto = False
+
         if not obj.pk and not obj.usuario:
 
             username = f"{obj.nome.split()[0].lower()}.{obj.apartamento}"
@@ -684,11 +873,48 @@ class MoradorAdmin(TenantAdminMixin, ModelAdmin):
 
             obj.usuario = user
 
-            from django.contrib import messages
+            criou_usuario_auto = True
 
             messages.success(request, f"Conta criada automaticamente: Login = '{username}' | Senha = 'Mudar@123'")
 
         super().save_model(request, obj, form, change)
+
+        if obj.usuario_id and not criou_usuario_auto:
+
+            usuario = obj.usuario
+
+            eh_sindico_ou_admin = (
+                usuario.tipo_usuario in ('sindico', 'admin')
+                or Sindico.objects.filter(usuario=usuario).exists()
+            )
+
+            campos_atualizar = []
+
+            if not eh_sindico_ou_admin and usuario.tipo_usuario != 'morador':
+
+                usuario.tipo_usuario = 'morador'
+
+                campos_atualizar.append('tipo_usuario')
+
+            if obj.email and usuario.email != obj.email:
+
+                usuario.email = obj.email
+
+                campos_atualizar.append('email')
+
+            if campos_atualizar:
+
+                usuario.save(update_fields=campos_atualizar)
+
+            if obj.condominio_id:
+
+                if eh_sindico_ou_admin:
+
+                    usuario.condominios.add(obj.condominio)
+
+                else:
+
+                    usuario.condominios.set([obj.condominio])
 
 @admin.register(Visitante)
 

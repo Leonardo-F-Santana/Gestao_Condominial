@@ -394,7 +394,7 @@ UNFOLD = {
 
             {
 
-                "title": "Gestão de Locatários",
+                "title": "Gestão SaaS",
 
                 "separator": True,
 
@@ -422,43 +422,13 @@ UNFOLD = {
 
                     },
 
-                    {
-
-                        "title": "Zeladores",
-
-                        "icon": "engineering",
-
-                        "link": reverse_lazy("admin:portaria_zelador_changelist"),
-
-                    },
-
-                    {
-
-                        "title": "Porteiros",
-
-                        "icon": "badge",
-
-                        "link": reverse_lazy("admin:portaria_porteiro_changelist"),
-
-                    },
-
-                    {
-
-                        "title": "Moradores",
-
-                        "icon": "people",
-
-                        "link": reverse_lazy("admin:portaria_morador_changelist"),
-
-                    },
-
                 ],
 
             },
 
             {
 
-                "title": "Acesso",
+                "title": "Suporte e Acessos",
 
                 "separator": True,
 
@@ -478,11 +448,31 @@ UNFOLD = {
 
                     {
 
-                        "title": "Grupos",
+                        "title": "Moradores",
 
-                        "icon": "group",
+                        "icon": "people",
 
-                        "link": reverse_lazy("admin:auth_group_changelist"),
+                        "link": reverse_lazy("admin:portaria_morador_changelist"),
+
+                    },
+
+                    {
+
+                        "title": "Porteiros",
+
+                        "icon": "badge",
+
+                        "link": reverse_lazy("admin:portaria_porteiro_changelist"),
+
+                    },
+
+                    {
+
+                        "title": "Zeladores",
+
+                        "icon": "engineering",
+
+                        "link": reverse_lazy("admin:portaria_zelador_changelist"),
 
                     },
 

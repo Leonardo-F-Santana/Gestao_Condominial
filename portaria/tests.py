@@ -1529,8 +1529,8 @@ class PwaSindicoPersonalizacaoTests(TestCase):
 
         form_user_super = user_admin.get_form(req_super, obj=self.user_sindico)
         form_user_nao_super = user_admin.get_form(req_nao_super, obj=self.user_sindico)
-        self.assertIn('pwa_nome', form_user_super.base_fields)
-        self.assertIn('pwa_logo', form_user_super.base_fields)
+        self.assertNotIn('pwa_nome', form_user_super.base_fields)
+        self.assertNotIn('pwa_logo', form_user_super.base_fields)
         self.assertNotIn('pwa_nome', form_user_nao_super.base_fields)
         self.assertNotIn('pwa_logo', form_user_nao_super.base_fields)
 
@@ -1540,3 +1540,401 @@ class PwaSindicoPersonalizacaoTests(TestCase):
         self.assertIn('pwa_logo', form_sind_super.fields)
         self.assertNotIn('pwa_nome', form_sind_nao_super.fields)
         self.assertNotIn('pwa_logo', form_sind_nao_super.fields)
+
+
+class AdminUXIntegridadeTests(TestCase):
+    def setUp(self):
+        self.cond_a = Condominio.objects.create(nome='Condomínio Aurora')
+        self.cond_b = Condominio.objects.create(nome='Condomínio Brisa')
+        self.cond_c = Condominio.objects.create(nome='Condomínio Cume')
+
+        self.super_admin = User.objects.create_user(
+            username='admin_saas_ux',
+            password='Password@123',
+            email='admin.ux@example.com',
+            tipo_usuario='admin',
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client_admin = Client()
+        self.client_admin.force_login(self.super_admin)
+
+    def _request_com_mensagens(self, user):
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from django.contrib.sessions.middleware import SessionMiddleware
+        from django.test import RequestFactory
+
+        req = RequestFactory().post('/admin/')
+        req.user = user
+        SessionMiddleware(lambda r: None).process_request(req)
+        req.session.save()
+        setattr(req, '_messages', FallbackStorage(req))
+        return req
+
+    def test_sidebar_e_dashboard_admin_saas(self):
+        from django.conf import settings
+
+        nav = settings.UNFOLD['SIDEBAR']['navigation']
+        titulos_grupos = [g['title'] for g in nav]
+        self.assertEqual(titulos_grupos, ['Painel', 'Gestão SaaS', 'Suporte e Acessos'])
+
+        titulos_itens = [item['title'] for g in nav for item in g['items']]
+        self.assertNotIn('Grupos', titulos_itens)
+        for esperado in ('Dashboard', 'Condomínios', 'Síndicos', 'Usuários', 'Moradores', 'Porteiros', 'Zeladores'):
+            self.assertIn(esperado, titulos_itens)
+
+        # Cria um zelador e valida dashboard /admin/
+        zel = User.objects.create_user(username='zel_dash', password='Password@123', tipo_usuario='zelador')
+        zel.condominios.add(self.cond_a)
+
+        resp = self.client_admin.get(reverse('admin:index'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context['total_zeladores'], 1)
+        self.assertContains(resp, 'Zeladores')
+        self.assertContains(resp, 'Novo Condomínio')
+        self.assertContains(resp, 'Novo Síndico')
+        self.assertContains(resp, 'Novo Usuário')
+        self.assertNotContains(resp, 'Todos os Condomínios')
+        self.assertNotContains(resp, 'Listar Usuários Ativos')
+
+    def test_condominio_admin_add_e_change_codigo_convite_readonly(self):
+        from django.contrib.admin.sites import site
+
+        condo_admin = site._registry[Condominio]
+        self.assertIn('codigo_convite', condo_admin.readonly_fields)
+        self.assertIn('link_convite_moradores', condo_admin.readonly_fields)
+
+        # Página de criação (/admin/portaria/condominio/add/) carrega sem erros e sem botão copiar
+        resp_add = self.client_admin.get(reverse('admin:portaria_condominio_add'))
+        self.assertEqual(resp_add.status_code, 200)
+        self.assertContains(resp_add, 'Salve o condomínio primeiro')
+        self.assertNotContains(resp_add, 'Copiar link')
+        self.assertNotContains(resp_add, 'name="codigo_convite"')
+
+        # Página de edição exibe link readonly + botão Copiar link sem innerHTML
+        resp_chg = self.client_admin.get(
+            reverse('admin:portaria_condominio_change', args=[self.cond_a.id])
+        )
+        self.assertEqual(resp_chg.status_code, 200)
+        caminho_esperado = reverse('cadastro_morador', kwargs={'codigo_convite': self.cond_a.codigo_convite})
+        self.assertContains(resp_chg, caminho_esperado)
+        self.assertContains(resp_chg, 'Copiar link')
+        self.assertNotContains(resp_chg, 'name="codigo_convite"')
+        html_link = str(condo_admin.link_convite_moradores(self.cond_a))
+        self.assertNotIn('innerHTML', html_link)
+        self.assertNotIn('insertAdjacentHTML', html_link)
+
+    def test_user_admin_campos_inlines_e_validacao_condominios(self):
+        from django.contrib.admin.sites import site
+        from django.test import RequestFactory
+        from .forms import CustomUserChangeForm, CustomUserCreationForm
+
+        user_admin = site._registry[User]
+
+        # 1) Telas reais de criação e edição no Admin carregam sem erros e sem campos proibidos
+        resp_add = self.client_admin.get(reverse('admin:portaria_customuser_add'))
+        self.assertEqual(resp_add.status_code, 200)
+        self.assertContains(resp_add, 'name="first_name"')
+        self.assertContains(resp_add, 'name="last_name"')
+        self.assertContains(resp_add, 'name="email"')
+        for campo_proibido in ('pwa_nome', 'pwa_logo', 'user_permissions', 'groups', 'is_staff', 'is_superuser'):
+            self.assertNotContains(resp_add, f'name="{campo_proibido}"')
+
+        u_mor = User.objects.create_user(
+            username='mor_ux_1', password='Password@123', first_name='Ana', last_name='Silva', tipo_usuario='morador'
+        )
+        u_mor.condominios.add(self.cond_a)
+        resp_chg = self.client_admin.get(reverse('admin:portaria_customuser_change', args=[u_mor.id]))
+        self.assertEqual(resp_chg.status_code, 200)
+        for campo_proibido in ('pwa_nome', 'pwa_logo', 'user_permissions', 'groups', 'is_staff', 'is_superuser'):
+            self.assertNotContains(resp_chg, f'name="{campo_proibido}"')
+
+        # 2) Exibição inteligente de MoradorInline via get_inline_instances
+        rf = RequestFactory()
+        req = rf.get('/admin/')
+        req.user = self.super_admin
+
+        u_sind = User.objects.create_user(username='sind_ux_1', password='Password@123', tipo_usuario='sindico')
+        u_port = User.objects.create_user(username='port_ux_1', password='Password@123', tipo_usuario='porteiro')
+        u_zel = User.objects.create_user(username='zel_ux_1', password='Password@123', tipo_usuario='zelador')
+
+        self.assertEqual(user_admin.get_inline_instances(req, obj=None), [])
+        self.assertEqual(len(user_admin.get_inline_instances(req, obj=u_mor)), 1)
+        inlines_sind = user_admin.get_inline_instances(req, obj=u_sind)
+        self.assertEqual(len(inlines_sind), 1)
+        self.assertIn('opcional', inlines_sind[0].verbose_name_plural.lower())
+        self.assertEqual(user_admin.get_inline_instances(req, obj=u_port), [])
+        self.assertEqual(user_admin.get_inline_instances(req, obj=u_zel), [])
+        self.assertEqual(user_admin.get_inline_instances(req, obj=self.super_admin), [])
+
+        # Se um porteiro já tiver ficha de morador vinculada, exibe o inline
+        Morador.objects.create(usuario=u_port, condominio=self.cond_a, nome='Porteiro Morador', apartamento='10')
+        self.assertEqual(len(user_admin.get_inline_instances(req, obj=u_port)), 1)
+
+        # 3) Validação de condomínios: bloqueia 2+ para morador/porteiro/zelador e permite para síndico
+        for papel_unico in ('morador', 'porteiro', 'zelador'):
+            form_add_dup = CustomUserCreationForm(data={
+                'username': f'novo_{papel_unico}_2c',
+                'first_name': 'Teste',
+                'last_name': 'Unico',
+                'email': f'{papel_unico}@example.com',
+                'password1': 'SenhaForte@123',
+                'password2': 'SenhaForte@123',
+                'tipo_usuario': papel_unico,
+                'condominios': [self.cond_a.id, self.cond_b.id],
+            })
+            self.assertFalse(form_add_dup.is_valid())
+            self.assertIn('condominios', form_add_dup.errors)
+
+            form_chg_dup = CustomUserChangeForm(
+                data={
+                    'username': u_mor.username,
+                    'first_name': 'Ana',
+                    'last_name': 'Silva',
+                    'email': 'ana@example.com',
+                    'is_active': 'on',
+                    'tipo_usuario': papel_unico,
+                    'condominios': [self.cond_a.id, self.cond_b.id],
+                },
+                instance=u_mor,
+            )
+            self.assertFalse(form_chg_dup.is_valid())
+            self.assertIn('condominios', form_chg_dup.errors)
+
+        form_sind_multi = CustomUserCreationForm(data={
+            'username': 'novo_sindico_multi',
+            'first_name': 'Carlos',
+            'last_name': 'Gestor',
+            'email': 'carlos@example.com',
+            'password1': 'SenhaForte@123',
+            'password2': 'SenhaForte@123',
+            'tipo_usuario': 'sindico',
+            'condominios': [self.cond_a.id, self.cond_b.id],
+        })
+        self.assertTrue(form_sind_multi.is_valid(), form_sind_multi.errors)
+
+    def test_user_admin_save_related_sem_integrity_error_cria_sindico_e_preserva_inline(self):
+        from django.contrib.admin.sites import site
+        from .forms import CustomUserChangeForm
+
+        user_admin = site._registry[User]
+        req = self._request_com_mensagens(self.super_admin)
+
+        # 1) Síndico com 2 condomínios + ficha Morador em um 3º condomínio -> sem IntegrityError, cria Sindico e garante cond_c
+        u_sind = User.objects.create_user(
+            username='sind_sync_rel',
+            password='Password@123',
+            first_name='Jonas',
+            last_name='Mendes',
+            tipo_usuario='sindico',
+        )
+        Morador.objects.create(
+            usuario=u_sind, condominio=self.cond_c, nome='Jonas Morador', bloco='C', apartamento='301'
+        )
+        form_sind = CustomUserChangeForm(
+            data={
+                'username': u_sind.username,
+                'first_name': 'Jonas',
+                'last_name': 'Mendes',
+                'email': 'jonas@example.com',
+                'is_active': 'on',
+                'tipo_usuario': 'sindico',
+                'condominios': [self.cond_a.id, self.cond_b.id],
+            },
+            instance=u_sind,
+        )
+        self.assertTrue(form_sind.is_valid(), form_sind.errors)
+        obj_sind = form_sind.save(commit=False)
+        user_admin.save_model(req, obj_sind, form_sind, change=True)
+        user_admin.save_related(req, form_sind, formsets=[], change=True)
+
+        perfil_sind = Sindico.objects.filter(usuario=u_sind).first()
+        self.assertIsNotNone(perfil_sind)
+        self.assertEqual(perfil_sind.nome, 'Jonas Mendes')
+        self.assertIn(perfil_sind.condominio_id, {self.cond_a.id, self.cond_b.id})
+        self.assertTrue(u_sind.condominios.filter(id=self.cond_c.id).exists())
+
+        # 2) Morador já existente: save_related não sobrescreve nome/bloco/apartamento/cpf preenchidos no inline
+        u_mor = User.objects.create_user(
+            username='mor_preservar',
+            password='Password@123',
+            first_name='Maria',
+            last_name='Souza',
+            email='maria.antigo@example.com',
+            tipo_usuario='morador',
+        )
+        u_mor.condominios.add(self.cond_a)
+        m_obj = Morador.objects.create(
+            usuario=u_mor,
+            condominio=self.cond_a,
+            nome='Maria Especial Inline',
+            bloco='B',
+            apartamento='202',
+            cpf='123.456.789-00',
+            email='maria.antigo@example.com',
+        )
+        form_mor = CustomUserChangeForm(
+            data={
+                'username': u_mor.username,
+                'first_name': 'Maria',
+                'last_name': 'Souza',
+                'email': 'maria.novo@example.com',
+                'is_active': 'on',
+                'tipo_usuario': 'morador',
+                'condominios': [self.cond_a.id],
+            },
+            instance=u_mor,
+        )
+        self.assertTrue(form_mor.is_valid(), form_mor.errors)
+        obj_mor = form_mor.save(commit=False)
+        user_admin.save_model(req, obj_mor, form_mor, change=True)
+        user_admin.save_related(req, form_mor, formsets=[], change=True)
+
+        m_obj.refresh_from_db()
+        self.assertEqual(m_obj.nome, 'Maria Especial Inline')
+        self.assertEqual(m_obj.bloco, 'B')
+        self.assertEqual(m_obj.apartamento, '202')
+        self.assertEqual(m_obj.cpf, '123.456.789-00')
+        self.assertEqual(m_obj.email, 'maria.novo@example.com')
+
+    def test_rebaixamento_admin_sindico_e_protecao_auto_bloqueio(self):
+        from django.contrib.admin.sites import site
+        from django.contrib.messages import get_messages
+        from .views_sindico import is_sindico
+
+        user_admin = site._registry[User]
+
+        # 1) Rebaixar OUTRO admin -> revoga is_staff e is_superuser
+        outro_admin = User.objects.create_user(
+            username='admin_rebaixavel',
+            password='Password@123',
+            tipo_usuario='admin',
+            is_staff=True,
+            is_superuser=True,
+        )
+        req_1 = self._request_com_mensagens(self.super_admin)
+        outro_admin.tipo_usuario = 'morador'
+        user_admin.save_model(req_1, outro_admin, form=None, change=True)
+        outro_admin.refresh_from_db()
+        self.assertEqual(outro_admin.tipo_usuario, 'morador')
+        self.assertFalse(outro_admin.is_staff)
+        self.assertFalse(outro_admin.is_superuser)
+
+        # 2) Tentar rebaixar o PRÓPRIO usuário logado -> bloqueado com warning e mantém admin/superuser
+        req_self = self._request_com_mensagens(self.super_admin)
+        self.super_admin.tipo_usuario = 'morador'
+        user_admin.save_model(req_self, self.super_admin, form=None, change=True)
+        self.super_admin.refresh_from_db()
+        self.assertEqual(self.super_admin.tipo_usuario, 'admin')
+        self.assertTrue(self.super_admin.is_staff)
+        self.assertTrue(self.super_admin.is_superuser)
+        mensagens = [str(m) for m in get_messages(req_self)]
+        self.assertTrue(any('bloqueio acidental' in msg for msg in mensagens))
+
+        # 3) Conta legada criada via createsuperuser (tipo_usuario='morador', is_superuser=True) não é quebrada
+        legacy_su = User.objects.create_user(
+            username='legacy_createsuperuser',
+            password='Password@123',
+            tipo_usuario='morador',
+            is_staff=True,
+            is_superuser=True,
+        )
+        req_leg = self._request_com_mensagens(self.super_admin)
+        legacy_su.first_name = 'Root'
+        user_admin.save_model(req_leg, legacy_su, form=None, change=True)
+        legacy_su.refresh_from_db()
+        self.assertTrue(legacy_su.is_staff)
+        self.assertTrue(legacy_su.is_superuser)
+
+        # 4) Rebaixar síndico -> remove perfil Sindico órfão (revoga is_sindico) e preserva ficha Morador
+        ex_sind = User.objects.create_user(username='ex_sindico_ux', password='Password@123', tipo_usuario='sindico')
+        ex_sind.condominios.add(self.cond_a)
+        Sindico.objects.create(usuario=ex_sind, condominio=self.cond_a, nome='Ex Síndico')
+        ficha_mor = Morador.objects.create(usuario=ex_sind, condominio=self.cond_a, nome='Ex Síndico', apartamento='105')
+        self.assertTrue(is_sindico(ex_sind))
+
+        req_downgrade = self._request_com_mensagens(self.super_admin)
+        ex_sind.tipo_usuario = 'morador'
+        user_admin.save_model(req_downgrade, ex_sind, form=None, change=True)
+
+        ex_sind = User.objects.get(pk=ex_sind.pk)
+        self.assertFalse(Sindico.objects.filter(usuario=ex_sind).exists())
+        self.assertFalse(is_sindico(ex_sind))
+        self.assertTrue(Morador.objects.filter(pk=ficha_mor.pk).exists())
+
+    def test_sincronizacao_admins_perfil_e_protecao_admin(self):
+        from django.contrib.admin.sites import site
+        from .models import Porteiro, Zelador
+
+        req = self._request_com_mensagens(self.super_admin)
+
+        # 1) ZeladorAdmin sincroniza tipo_usuario='zelador' e condominios.set([cond])
+        u_zel = User.objects.create_user(username='zel_sync_1', password='Password@123', tipo_usuario='morador')
+        u_zel.condominios.add(self.cond_a)
+        zel_obj = Zelador(usuario=u_zel, condominio=self.cond_b, nome='João Zelador')
+        site._registry[Zelador].save_model(req, zel_obj, form=None, change=False)
+        u_zel.refresh_from_db()
+        self.assertEqual(u_zel.tipo_usuario, 'zelador')
+        self.assertEqual(list(u_zel.condominios.values_list('id', flat=True)), [self.cond_b.id])
+
+        # Proteção: ZeladorAdmin vinculado a um admin SaaS NÃO rebaixa tipo_usuario
+        admin_zel = User.objects.create_user(username='adm_zel_prot', password='Password@123', tipo_usuario='admin')
+        admin_zel.condominios.add(self.cond_a)
+        site._registry[Zelador].save_model(
+            req, Zelador(usuario=admin_zel, condominio=self.cond_b, nome='Admin Zel'), form=None, change=False
+        )
+        admin_zel.refresh_from_db()
+        self.assertEqual(admin_zel.tipo_usuario, 'admin')
+        self.assertEqual(set(admin_zel.condominios.values_list('id', flat=True)), {self.cond_a.id, self.cond_b.id})
+
+        # 2) PorteiroAdmin sincroniza tipo_usuario='porteiro' e protege admin
+        u_port = User.objects.create_user(username='port_sync_1', password='Password@123', tipo_usuario='morador')
+        u_port.condominios.add(self.cond_a)
+        site._registry[Porteiro].save_model(
+            req, Porteiro(usuario=u_port, condominio=self.cond_b, nome='Pedro Porteiro'), form=None, change=False
+        )
+        u_port.refresh_from_db()
+        self.assertEqual(u_port.tipo_usuario, 'porteiro')
+        self.assertEqual(list(u_port.condominios.values_list('id', flat=True)), [self.cond_b.id])
+
+        admin_port = User.objects.create_user(username='adm_port_prot', password='Password@123', tipo_usuario='admin')
+        site._registry[Porteiro].save_model(
+            req, Porteiro(usuario=admin_port, condominio=self.cond_b, nome='Admin Port'), form=None, change=False
+        )
+        admin_port.refresh_from_db()
+        self.assertEqual(admin_port.tipo_usuario, 'admin')
+
+        # 3) SindicoAdmin sincroniza tipo_usuario='sindico' e usa .add() preservando múltiplos condomínios
+        u_sind = User.objects.create_user(username='sind_sync_add', password='Password@123', tipo_usuario='morador')
+        u_sind.condominios.add(self.cond_a)
+        site._registry[Sindico].save_model(
+            req, Sindico(usuario=u_sind, condominio=self.cond_b, nome='Síndico Multi'), form=None, change=False
+        )
+        u_sind.refresh_from_db()
+        self.assertEqual(u_sind.tipo_usuario, 'sindico')
+        self.assertEqual(set(u_sind.condominios.values_list('id', flat=True)), {self.cond_a.id, self.cond_b.id})
+
+        # 4) MoradorAdmin: morador comum usa .set() + sincroniza email; ficha de síndico usa .add() sem perder cargo
+        u_m_comum = User.objects.create_user(username='mor_sync_1', password='Password@123', tipo_usuario='morador')
+        u_m_comum.condominios.add(self.cond_a)
+        m_comum = Morador.objects.create(
+            usuario=u_m_comum, condominio=self.cond_a, nome='Morador Sync', apartamento='10', email='old@example.com'
+        )
+        m_comum.condominio = self.cond_b
+        m_comum.email = 'novo@example.com'
+        site._registry[Morador].save_model(req, m_comum, form=None, change=True)
+        u_m_comum.refresh_from_db()
+        self.assertEqual(u_m_comum.email, 'novo@example.com')
+        self.assertEqual(list(u_m_comum.condominios.values_list('id', flat=True)), [self.cond_b.id])
+
+        m_do_sind = Morador(
+            usuario=u_sind, condominio=self.cond_c, nome='Síndico Morador', apartamento='99', email='sind@example.com'
+        )
+        site._registry[Morador].save_model(req, m_do_sind, form=None, change=False)
+        u_sind.refresh_from_db()
+        self.assertEqual(u_sind.tipo_usuario, 'sindico')
+        self.assertEqual(u_sind.email, 'sind@example.com')
+        self.assertEqual(
+            set(u_sind.condominios.values_list('id', flat=True)),
+            {self.cond_a.id, self.cond_b.id, self.cond_c.id},
+        )

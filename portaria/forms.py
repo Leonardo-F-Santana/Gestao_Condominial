@@ -190,9 +190,20 @@ class PermissionToggleWidget(forms.Widget):
 
         return False
 
-class CustomUserChangeForm(BaseUserChangeForm):
+TIPO_USUARIO_HELP_TEXT = (
+    "Define o portal e as permissões do usuário: Síndico (gestão de 1 ou mais condomínios), "
+    "Morador (portal do morador), Porteiro (portaria), Zelador (zeladoria) ou "
+    "Administrador SaaS (acesso total ao /admin/)."
+)
 
-    pass
+CONDOMINIOS_HELP_TEXT = (
+    "Selecione 1 condomínio para Morador, Porteiro ou Zelador. "
+    "Apenas Síndicos podem administrar múltiplos condomínios. "
+    "Opcional para Administrador SaaS."
+)
+
+
+class CustomUserChangeForm(BaseUserChangeForm):
 
     username = forms.CharField(
 
@@ -210,29 +221,31 @@ class CustomUserChangeForm(BaseUserChangeForm):
 
         super().__init__(*args, **kwargs)
 
-        if 'user_permissions' in self.fields:
+        if 'tipo_usuario' in self.fields:
 
-            self.fields['user_permissions'].widget = PermissionToggleWidget()
+            self.fields['tipo_usuario'].help_text = TIPO_USUARIO_HELP_TEXT
 
-            self.fields['user_permissions'].help_text = (
+        if 'condominios' in self.fields:
 
-                'Ative ou desative as permissões específicas deste usuário.'
+            self.fields['condominios'].label = 'Condomínios vinculados'
 
-            )
-
-        if 'pwa_nome' in self.fields:
-
-            self.fields['pwa_nome'].widget.attrs.setdefault('placeholder', 'Ex.: Síndico Jonas')
-
-        if 'pwa_logo' in self.fields:
-
-            self.fields['pwa_logo'].widget.attrs.setdefault('accept', 'image/png,image/jpeg,image/webp')
+            self.fields['condominios'].help_text = CONDOMINIOS_HELP_TEXT
 
     class Meta(BaseUserChangeForm.Meta):
 
         model = User
 
-        fields = '__all__'
+        fields = (
+            'username',
+            'password',
+            'first_name',
+            'last_name',
+            'email',
+            'is_active',
+            'tipo_usuario',
+            'condominios',
+            'receber_push',
+        )
 
     def clean(self):
 
@@ -242,17 +255,32 @@ class CustomUserChangeForm(BaseUserChangeForm):
 
         condominios = cleaned_data.get("condominios")
 
-        is_superuser = cleaned_data.get("is_superuser", False)
+        is_legacy_superuser = bool(
+            self.instance
+            and self.instance.pk
+            and self.instance.is_superuser
+            and self.instance.tipo_usuario != 'admin'
+            and tipo_usuario == self.instance.tipo_usuario
+        )
 
-        if not is_superuser and tipo_usuario in ['sindico', 'porteiro', 'morador', 'zelador'] and not condominios:
+        if tipo_usuario in ['sindico', 'porteiro', 'morador', 'zelador']:
 
-            self.add_error('condominios', 'Pelo menos um condomínio é obrigatório para este tipo de usuário.')
+            qtd_conds = condominios.count() if hasattr(condominios, 'count') else len(condominios or [])
+
+            if not is_legacy_superuser and qtd_conds == 0:
+
+                self.add_error('condominios', 'Pelo menos um condomínio é obrigatório para este tipo de usuário.')
+
+            elif tipo_usuario in ['porteiro', 'morador', 'zelador'] and qtd_conds > 1:
+
+                self.add_error(
+                    'condominios',
+                    'Apenas usuários do tipo Síndico podem ser vinculados a mais de um condomínio.',
+                )
 
         return cleaned_data
 
 class CustomUserCreationForm(BaseUserCreationForm):
-
-    pass
 
     username = forms.CharField(
 
@@ -270,23 +298,39 @@ class CustomUserCreationForm(BaseUserCreationForm):
 
         model = User
 
-        fields = ('username', 'tipo_usuario', 'condominios', 'pwa_nome', 'pwa_logo')
+        fields = ('username', 'first_name', 'last_name', 'email', 'tipo_usuario', 'condominios')
 
     def __init__(self, *args, **kwargs):
 
         super().__init__(*args, **kwargs)
 
-        if 'pwa_nome' in self.fields:
+        if 'first_name' in self.fields:
 
-            self.fields['pwa_nome'].required = False
+            self.fields['first_name'].required = False
 
-            self.fields['pwa_nome'].widget.attrs.setdefault('placeholder', 'Ex.: Síndico Jonas')
+            self.fields['first_name'].label = 'Nome'
 
-        if 'pwa_logo' in self.fields:
+        if 'last_name' in self.fields:
 
-            self.fields['pwa_logo'].required = False
+            self.fields['last_name'].required = False
 
-            self.fields['pwa_logo'].widget.attrs.setdefault('accept', 'image/png,image/jpeg,image/webp')
+            self.fields['last_name'].label = 'Sobrenome'
+
+        if 'email' in self.fields:
+
+            self.fields['email'].required = False
+
+            self.fields['email'].label = 'E-mail'
+
+        if 'tipo_usuario' in self.fields:
+
+            self.fields['tipo_usuario'].help_text = TIPO_USUARIO_HELP_TEXT
+
+        if 'condominios' in self.fields:
+
+            self.fields['condominios'].label = 'Condomínios vinculados'
+
+            self.fields['condominios'].help_text = CONDOMINIOS_HELP_TEXT
 
     def clean(self):
 
@@ -296,9 +340,20 @@ class CustomUserCreationForm(BaseUserCreationForm):
 
         condominios = cleaned_data.get("condominios")
 
-        if tipo_usuario in ['sindico', 'porteiro', 'morador', 'zelador'] and not condominios:
+        if tipo_usuario in ['sindico', 'porteiro', 'morador', 'zelador']:
 
-            self.add_error('condominios', 'Pelo menos um condomínio é obrigatório para este tipo de usuário.')
+            qtd_conds = condominios.count() if hasattr(condominios, 'count') else len(condominios or [])
+
+            if qtd_conds == 0:
+
+                self.add_error('condominios', 'Pelo menos um condomínio é obrigatório para este tipo de usuário.')
+
+            elif tipo_usuario in ['porteiro', 'morador', 'zelador'] and qtd_conds > 1:
+
+                self.add_error(
+                    'condominios',
+                    'Apenas usuários do tipo Síndico podem ser vinculados a mais de um condomínio.',
+                )
 
         return cleaned_data
 
