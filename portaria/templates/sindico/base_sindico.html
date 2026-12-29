@@ -15,39 +15,42 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="{% static 'css/sindico.css' %}?v=20261228d">
+    <link rel="stylesheet" href="{% static 'css/sindico.css' %}?v=20261228e">
 </head>
 <body>
     {% include "includes/splash_screen.html" %}
-    {% with condo_ctx=condominio|default:condominio_atual %}
+    {% with condo_ctx=condominio|default:condominio_atual user_condos=request.user.condominios.all %}
+    {% with total_condos=user_condos|length %}
     <nav class="navbar navbar-expand-lg navbar-glass navbar-sindico sticky-top">
         <div class="container-fluid px-3 px-xl-4">
             <div class="navbar-brand d-flex align-items-center mb-0 me-2 me-xl-3">
-                <a href="{% url 'sindico_painel' %}" class="text-decoration-none flex-shrink-0">
+                {% if total_condos > 1 %}
+                <button
+                    type="button"
+                    class="condo-switcher-trigger"
+                    data-bs-toggle="modal"
+                    data-bs-target="#condoSwitcherModal"
+                    aria-haspopup="dialog"
+                    aria-controls="condoSwitcherModal"
+                    title="Alternar condomínio — {% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}"
+                >
                     {% if condo_ctx and condo_ctx.logo %}
-                    <img src="{{ condo_ctx.logo.url }}" alt="{{ condo_ctx.nome }}" width="32" height="32" class="brand-logo brand-logo-img" style="width: 32px; height: 32px; max-width: 32px; max-height: 32px; object-fit: contain; background: rgba(241, 245, 249, 0.94); border-radius: 10px; padding: 2px;" onerror="this.style.display='none'">
+                    <img src="{{ condo_ctx.logo.url }}" alt="{{ condo_ctx.nome }}" width="32" height="32" class="brand-logo brand-logo-img flex-shrink-0" style="width: 32px; height: 32px; max-width: 32px; max-height: 32px; object-fit: contain; flex-shrink: 0; background: rgba(241, 245, 249, 0.94); border-radius: 10px; padding: 2px;" onerror="this.style.display='none'">
                     {% else %}
-                    <img src="/img/logo.ico" alt="Logo" width="32" height="32" class="brand-logo brand-logo-img" style="width: 32px; height: 32px; max-width: 32px; max-height: 32px; object-fit: contain; background: rgba(241, 245, 249, 0.94); border-radius: 10px; padding: 2px;" onerror="this.style.display='none'">
+                    <img src="/img/logo.ico" alt="Logo" width="32" height="32" class="brand-logo brand-logo-img flex-shrink-0" style="width: 32px; height: 32px; max-width: 32px; max-height: 32px; object-fit: contain; flex-shrink: 0; background: rgba(241, 245, 249, 0.94); border-radius: 10px; padding: 2px;" onerror="this.style.display='none'">
                     {% endif %}
-                </a>
-
-                {% if request.user.condominios.count > 1 %}
-                <div class="dropdown ms-2">
-                    <button class="btn btn-link brand-text brand-text-truncate text-decoration-none p-0 dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="{% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}">
-                        {% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}
-                    </button>
-                    <ul class="dropdown-menu portal-dropdown-menu shadow">
-                        {% for c in request.user.condominios.all %}
-                        <li><a class="dropdown-item {% if condo_ctx and c.id == condo_ctx.id %}active{% endif %}" href="{% url 'trocar_condominio' c.id %}">{{ c.nome }}</a></li>
-                        {% endfor %}
-                    </ul>
-                </div>
+                    <span class="brand-text brand-text-truncate">{% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}</span>
+                    <i class="bi bi-chevron-expand condo-switcher-chevron flex-shrink-0" aria-hidden="true"></i>
+                </button>
                 {% else %}
-                <span class="brand-text brand-text-truncate ms-2" title="{% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}">
-                    <a href="{% url 'sindico_painel' %}" class="text-decoration-none">
-                        {% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}
-                    </a>
-                </span>
+                <a href="{% url 'sindico_painel' %}" class="d-inline-flex align-items-center text-decoration-none min-w-0" title="{% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}">
+                    {% if condo_ctx and condo_ctx.logo %}
+                    <img src="{{ condo_ctx.logo.url }}" alt="{{ condo_ctx.nome }}" width="32" height="32" class="brand-logo brand-logo-img flex-shrink-0" style="width: 32px; height: 32px; max-width: 32px; max-height: 32px; object-fit: contain; flex-shrink: 0; background: rgba(241, 245, 249, 0.94); border-radius: 10px; padding: 2px;" onerror="this.style.display='none'">
+                    {% else %}
+                    <img src="/img/logo.ico" alt="Logo" width="32" height="32" class="brand-logo brand-logo-img flex-shrink-0" style="width: 32px; height: 32px; max-width: 32px; max-height: 32px; object-fit: contain; flex-shrink: 0; background: rgba(241, 245, 249, 0.94); border-radius: 10px; padding: 2px;" onerror="this.style.display='none'">
+                    {% endif %}
+                    <span class="brand-text brand-text-truncate ms-2">{% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}</span>
+                </a>
                 {% endif %}
             </div>
 
@@ -188,19 +191,29 @@
         </div>
     </nav>
 
-    <!-- Gaveta Lateral Mobile / Tablet (< 992px) — Estilo App Moderno (Grade 2 Colunas) -->
+    <!-- Gaveta Lateral Mobile / Tablet (< 992px) — Estilo App Moderno (Grade 2 Colunas, sem lista redundante) -->
     <div class="offcanvas offcanvas-end portal-offcanvas d-lg-none" tabindex="-1" id="menuSindico" aria-labelledby="menuSindicoLabel">
         <div class="offcanvas-header portal-offcanvas-header align-items-start">
             <div class="portal-offcanvas-brand flex-grow-1 pe-2" style="min-width: 0; overflow: hidden;">
-                <div class="d-flex align-items-center gap-2" style="min-width: 0;">
+                <div class="d-flex align-items-start gap-2" style="min-width: 0;">
                     {% if condo_ctx and condo_ctx.logo %}
                     <img src="{{ condo_ctx.logo.url }}" alt="{{ condo_ctx.nome }}" width="36" height="36" class="portal-offcanvas-logo" style="width: 36px; height: 36px; max-width: 36px; max-height: 36px; object-fit: contain; flex-shrink: 0; background: rgba(241, 245, 249, 0.94); border-radius: 10px; padding: 2px;" onerror="this.style.display='none'">
                     {% else %}
                     <img src="/img/logo.ico" alt="Logo" width="36" height="36" class="portal-offcanvas-logo" style="width: 36px; height: 36px; max-width: 36px; max-height: 36px; object-fit: contain; flex-shrink: 0; background: rgba(241, 245, 249, 0.94); border-radius: 10px; padding: 2px;" onerror="this.style.display='none'">
                     {% endif %}
-                    <h6 class="offcanvas-title fw-bold text-white mb-0 text-truncate" id="menuSindicoLabel" style="min-width: 0;">
-                        {% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}
-                    </h6>
+                    <div class="flex-grow-1" style="min-width: 0;">
+                        <h6 class="offcanvas-title fw-bold text-white mb-0 text-truncate" id="menuSindicoLabel" style="min-width: 0;">
+                            {% if condo_ctx %}{{ condo_ctx.nome }}{% else %}Portal do Síndico{% endif %}
+                        </h6>
+                        <div class="d-flex align-items-center gap-2 mt-1 flex-wrap">
+                            <span class="portal-offcanvas-role-tag">Administrando</span>
+                            {% if total_condos > 1 %}
+                            <button type="button" class="portal-offcanvas-switch-btn" id="btnAbrirSwitcherDoOffcanvas">
+                                <i class="bi bi-arrow-left-right me-1" aria-hidden="true"></i>Trocar
+                            </button>
+                            {% endif %}
+                        </div>
+                    </div>
                 </div>
                 <div class="portal-offcanvas-user mt-2 pt-2">
                     <div class="fw-semibold small text-white text-truncate">
@@ -213,19 +226,6 @@
         </div>
 
         <div class="offcanvas-body portal-offcanvas-body">
-            {% if request.user.condominios.count > 1 %}
-            <div class="portal-offcanvas-condos mb-3">
-                <div class="small fw-bold text-muted mb-2"><i class="bi bi-buildings me-1"></i>Trocar Condomínio</div>
-                <div class="d-flex flex-wrap gap-1">
-                    {% for c in request.user.condominios.all %}
-                    <a href="{% url 'trocar_condominio' c.id %}" class="btn btn-sm rounded-pill {% if condo_ctx and c.id == condo_ctx.id %}btn-primary{% else %}btn-outline-secondary{% endif %} text-truncate" style="max-width: 100%;">
-                        {{ c.nome }}
-                    </a>
-                    {% endfor %}
-                </div>
-            </div>
-            {% endif %}
-
             <div class="portal-menu-grid" role="navigation" aria-label="Menu principal do síndico">
                 <a href="{% url 'sindico_painel' %}" class="portal-tile {% if active_page == 'painel' or request.resolver_match.url_name == 'sindico_painel' %}active{% endif %}">
                     <span class="portal-tile-icon"><i class="bi bi-grid-1x2"></i></span>
@@ -331,20 +331,121 @@
             </div>
         </div>
     </div>
+
+    {% if total_condos > 1 %}
+    <!-- Context Switcher Unificado (Bottom Sheet Mobile / Command Switcher Desktop) -->
+    <div class="modal fade condo-switcher-modal" id="condoSwitcherModal" tabindex="-1" aria-labelledby="condoSwitcherModalLabel" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="condo-sheet-handle d-lg-none" aria-hidden="true"></div>
+                <div class="modal-header condo-switcher-header">
+                    <div class="d-flex align-items-center gap-2 min-w-0">
+                        <h6 class="modal-title mb-0 text-truncate" id="condoSwitcherModalLabel">Alternar Condomínio</h6>
+                        <span class="badge rounded-pill bg-secondary">{{ total_condos }}</span>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                </div>
+
+                {% if total_condos >= 4 %}
+                <div class="condo-switcher-search-wrap">
+                    <div class="input-group input-group-sm">
+                        <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+                        <input
+                            type="search"
+                            id="condoSwitcherSearch"
+                            class="form-control"
+                            placeholder="Buscar condomínio..."
+                            aria-label="Buscar condomínio"
+                            autocomplete="off"
+                        >
+                    </div>
+                </div>
+                {% endif %}
+
+                <div class="modal-body condo-switcher-body">
+                    <a href="{% url 'sindico_home' %}" class="condo-switcher-item condo-switcher-overview">
+                        <span class="condo-switcher-avatar condo-switcher-avatar-overview" aria-hidden="true">
+                            <i class="bi bi-grid-3x3-gap"></i>
+                        </span>
+                        <span class="min-w-0 flex-grow-1">
+                            <span class="d-block fw-semibold text-truncate condo-switcher-name">Visão Geral (Todos os Condomínios)</span>
+                            <span class="d-block text-truncate condo-switcher-sub">Resumo consolidado dos seus condomínios</span>
+                        </span>
+                        <i class="bi bi-chevron-right condo-switcher-arrow flex-shrink-0" aria-hidden="true"></i>
+                    </a>
+
+                    <div class="condo-switcher-divider" role="separator"></div>
+
+                    <div class="condo-switcher-list" id="condoSwitcherList">
+                        {% for c in user_condos %}
+                        <a
+                            href="{% url 'trocar_condominio' c.id %}"
+                            class="condo-switcher-item {% if condo_ctx and c.id == condo_ctx.id %}is-active{% endif %}"
+                            data-condo-name="{{ c.nome }}"
+                            {% if condo_ctx and c.id == condo_ctx.id %}aria-current="true"{% endif %}
+                        >
+                            {% if c.logo %}
+                            <img src="{{ c.logo.url }}" alt="{{ c.nome }}" width="36" height="36" class="condo-switcher-logo" style="width: 36px; height: 36px; max-width: 36px; max-height: 36px; object-fit: contain; flex-shrink: 0; background: rgba(241, 245, 249, 0.94); border-radius: 10px; padding: 2px;" onerror="this.style.display='none'">
+                            {% else %}
+                            <span class="condo-switcher-avatar" aria-hidden="true">{{ c.nome|slice:":2"|upper }}</span>
+                            {% endif %}
+                            <span class="min-w-0 flex-grow-1">
+                                <span class="d-block fw-semibold text-truncate condo-switcher-name">{{ c.nome }}</span>
+                                {% if c.endereco %}
+                                <span class="d-block text-truncate condo-switcher-sub">{{ c.endereco|truncatechars:40 }}</span>
+                                {% endif %}
+                            </span>
+                            {% if condo_ctx and c.id == condo_ctx.id %}
+                            <span class="condo-switcher-check flex-shrink-0" aria-hidden="true"><i class="bi bi-check-lg"></i></span>
+                            {% endif %}
+                        </a>
+                        {% endfor %}
+                    </div>
+
+                    <div id="condoSwitcherEmpty" class="condo-switcher-empty d-none">
+                        <i class="bi bi-search d-block mb-1" aria-hidden="true"></i>
+                        Nenhum condomínio encontrado
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+    {% endwith %}
     {% endwith %}
 
     <main class="main-container">
         {% if messages %}
             {% for message in messages %}
+                {% if 'success' not in message.tags %}
                 <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show mb-3">
                     {{ message }}
                     <button type="button" class="btn-close btn-sm" data-bs-dismiss="alert"></button>
                 </div>
+                {% endif %}
             {% endfor %}
         {% endif %}
 
         {% block content %}{% endblock %}
     </main>
+
+    {% if messages %}
+    <div class="portal-toast-container" aria-live="polite" aria-atomic="true">
+        {% for message in messages %}
+            {% if 'success' in message.tags %}
+            <div class="toast portal-toast-success align-items-center" role="status" aria-live="polite" aria-atomic="true" data-bs-delay="2800" data-bs-autohide="true">
+                <div class="d-flex align-items-center">
+                    <div class="toast-body d-flex align-items-center gap-2">
+                        <i class="bi bi-check-circle-fill portal-toast-icon flex-shrink-0" aria-hidden="true"></i>
+                        <span>{{ message }}</span>
+                    </div>
+                    <button type="button" class="btn-close btn-sm me-2 m-auto flex-shrink-0" data-bs-dismiss="toast" aria-label="Fechar"></button>
+                </div>
+            </div>
+            {% endif %}
+        {% endfor %}
+    </div>
+    {% endif %}
 
     {% if condominio %}
     <nav class="bottom-nav d-lg-none">
@@ -435,6 +536,72 @@
         }
 
         document.addEventListener("DOMContentLoaded", function() {
+            // 1. Toast discreto para mensagens de sucesso
+            document.querySelectorAll('.portal-toast-success').forEach(function(toastEl) {
+                if (window.bootstrap && bootstrap.Toast) {
+                    bootstrap.Toast.getOrCreateInstance(toastEl).show();
+                }
+            });
+
+            // 2. Transição limpa Offcanvas -> Context Switcher (zero duplo backdrop)
+            var btnTrocarOffcanvas = document.getElementById('btnAbrirSwitcherDoOffcanvas');
+            var offcanvasMenuEl = document.getElementById('menuSindico');
+            var switcherModalEl = document.getElementById('condoSwitcherModal');
+            if (btnTrocarOffcanvas && switcherModalEl && window.bootstrap) {
+                btnTrocarOffcanvas.addEventListener('click', function() {
+                    var abrirSwitcher = function() {
+                        bootstrap.Modal.getOrCreateInstance(switcherModalEl).show();
+                    };
+                    var offcanvasInst = offcanvasMenuEl ? bootstrap.Offcanvas.getInstance(offcanvasMenuEl) : null;
+                    if (offcanvasInst && offcanvasMenuEl.classList.contains('show')) {
+                        offcanvasMenuEl.addEventListener('hidden.bs.offcanvas', abrirSwitcher, { once: true });
+                        offcanvasInst.hide();
+                    } else {
+                        abrirSwitcher();
+                    }
+                });
+            }
+
+            // 3. Busca instantânea leve no Context Switcher (>= 4 condomínios)
+            var searchInput = document.getElementById('condoSwitcherSearch');
+            var switcherList = document.getElementById('condoSwitcherList');
+            var switcherEmpty = document.getElementById('condoSwitcherEmpty');
+            if (searchInput && switcherList) {
+                var normalizarTexto = function(valor) {
+                    return (valor || '').toString().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+                };
+                var itensCondos = Array.prototype.slice.call(
+                    switcherList.querySelectorAll('.condo-switcher-item[data-condo-name]')
+                );
+                var aplicarFiltroCondos = function() {
+                    var termo = normalizarTexto(searchInput.value);
+                    var visiveis = 0;
+                    itensCondos.forEach(function(item) {
+                        var nome = normalizarTexto(item.getAttribute('data-condo-name'));
+                        var combina = !termo || nome.indexOf(termo) !== -1;
+                        item.classList.toggle('d-none', !combina);
+                        if (combina) {
+                            visiveis += 1;
+                        }
+                    });
+                    if (switcherEmpty) {
+                        switcherEmpty.classList.toggle('d-none', visiveis > 0);
+                    }
+                };
+                searchInput.addEventListener('input', aplicarFiltroCondos);
+                if (switcherModalEl) {
+                    switcherModalEl.addEventListener('shown.bs.modal', function() {
+                        if (window.innerWidth >= 992) {
+                            searchInput.focus();
+                        }
+                    });
+                    switcherModalEl.addEventListener('hidden.bs.modal', function() {
+                        searchInput.value = '';
+                        aplicarFiltroCondos();
+                    });
+                }
+            }
+
             if ("Notification" in window) {
                 if (Notification.permission !== "granted" && Notification.permission !== "denied") {
                     Notification.requestPermission().then(function(permission) {
