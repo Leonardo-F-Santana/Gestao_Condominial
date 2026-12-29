@@ -340,168 +340,22 @@
         </a>
     </div>
 
+    {% if request.user.is_authenticated %}
+    <div id="ks-push-config" hidden
+         data-vapid-key="{{ VAPID_PUBLIC_KEY }}"
+         data-receber-push="{% if request.user.receber_push %}1{% else %}0{% endif %}"
+         data-perfil="morador"
+         data-sw-url="{% static 'sw.js' %}"
+         data-subscribe-url="{% url 'salvar_inscricao_push' %}"
+         data-unsubscribe-url="{% url 'remover_subscricao' %}"
+         data-pref-url="{% url 'atualizar_preferencia_push' %}"
+         data-test-url="{% url 'testar_push' %}"
+         data-logout-url="{% url 'logout' %}"
+         data-csrf-token="{{ csrf_token }}"></div>
+    {% endif %}
+
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
-    <script>
-        
-        
-        
-        function urlBase64ToUint8Array(base64String) {
-            const padding = '='.repeat((4 - base64String.length % 4) % 4);
-            const base64 = (base64String + padding).replace(/\-/g, '+').replace(/_/g, '/');
-            const rawData = window.atob(base64);
-            const outputArray = new Uint8Array(rawData.length);
-            for (let i = 0; i < rawData.length; ++i) {
-                outputArray[i] = rawData.charCodeAt(i);
-            }
-            return outputArray;
-        }
-
-        
-        function assinarNotificacoes() {
-            console.log("Iniciando processo de assinatura push...");
-            
-            if ('serviceWorker' in navigator && 'PushManager' in window) {
-                navigator.serviceWorker.register('/static/sw.js').then(function(registration) {
-                    console.log("SW Registado. Verificando estado do motor...");
-
-                    
-                    async function fazerSubscribe() {
-                        try {
-                            const vapidPublicKey = "{{ VAPID_PUBLIC_KEY|escapejs }}";
-                            if (!vapidPublicKey) return;
-
-                            const convertedVapidKey = urlBase64ToUint8Array(vapidPublicKey);
-                            const subscribeOptions = {
-                                userVisibleOnly: true,
-                                applicationServerKey: convertedVapidKey
-                            };
-
-                            let subscription;
-                            try {
-                                subscription = await registration.pushManager.subscribe(subscribeOptions);
-                            } catch (error) {
-                                if (error && error.name === 'InvalidStateError') {
-                                    const existingSub = await registration.pushManager.getSubscription();
-                                    if (!existingSub) {
-                                        console.error('❌ Falha ao subscrever o push no navegador:', error);
-                                        return;
-                                    }
-                                    await existingSub.unsubscribe();
-                                    subscription = await registration.pushManager.subscribe(subscribeOptions);
-                                } else {
-                                    throw error;
-                                }
-                            }
-
-                            console.log("Telemóvel inscrito no Google! Enviando para a KS Tech...");
-
-                            const response = await fetch('/api/push/subscribe/', {
-                                method: 'POST',
-                                headers: {
-                                    'Content-Type': 'application/json',
-                                    'X-CSRFToken': '{{ csrf_token }}'
-                                },
-                                body: JSON.stringify(subscription)
-                            });
-                            if (response.ok) {
-                                console.log("✅ Subscrição guardada no banco de dados com sucesso!");
-                            } else {
-                                console.error("❌ O Django recusou a subscrição.");
-                            }
-                        } catch (error) {
-                            console.error('❌ Falha ao subscrever o push no navegador:', error);
-                        }
-                    }
-
-                    
-                    if (registration.active) {
-                        console.log("Motor já estava ativo. Disparando...");
-                        fazerSubscribe();
-                    } else {
-                        
-                        let motorEmInstalacao = registration.installing || registration.waiting;
-                        if (motorEmInstalacao) {
-                            console.log("Motor a instalar. Aguardando sinal verde...");
-                            motorEmInstalacao.addEventListener('statechange', function(e) {
-                                if (e.target.state === 'activated') {
-                                    console.log("Sinal verde recebido! Disparando...");
-                                    fazerSubscribe();
-                                }
-                            });
-                        }
-                    }
-                }).catch(function(err) {
-                    console.error("❌ Erro ao ligar o sw.js:", err);
-                });
-            } else {
-                console.error("Este navegador não suporta Web Push Notifications.");
-            }
-        }
-
-        
-        document.addEventListener('DOMContentLoaded', function() {
-            if ('Notification' in window) {
-                if (Notification.permission === 'default') {
-                    
-                    const banner = document.createElement('div');
-                    banner.id = 'push-notification-banner';
-                    banner.style.cssText = 'position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%); background: #1e293b; color: white; padding: 10px 20px; border-radius: 30px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); z-index: 1000; display: flex; align-items: center; gap: 10px; font-size: 0.85rem;';
-                    banner.innerHTML = `
-                        <i class="bi bi-bell-fill text-warning"></i>
-                        <span>Ativar notificações?</span>
-                        <button id="btn-enable-push" class="btn btn-sm btn-primary rounded-pill py-0 px-2" style="font-size: 0.8rem;">Sim</button>
-                        <button id="btn-close-push" class="btn btn-sm text-white p-0 border-0"><i class="bi bi-x"></i></button>
-                    `;
-                    document.body.appendChild(banner);
-
-                    function sinalizarDesinteresse() {
-                        document.getElementById('push-notification-banner').style.display = 'none';
-                        fetch('/atualizar_preferencia_push/', {
-                            method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                'X-CSRFToken': '{{ csrf_token }}'
-                            },
-                            body: JSON.stringify({'valor': false})
-                        });
-                    }
-
-                    document.getElementById('btn-enable-push').addEventListener('click', function() {
-                        Notification.requestPermission().then(permission => {
-                            if (permission === 'granted') {
-                                document.getElementById('push-notification-banner').style.display = 'none';
-                                assinarNotificacoes(); 
-                            } else {
-                                sinalizarDesinteresse();
-                            }
-                        });
-                    });
-
-                    document.getElementById('btn-close-push').addEventListener('click', function() {
-                        sinalizarDesinteresse();
-                    });
-                    
-                } else if (Notification.permission === 'granted') {
-                    assinarNotificacoes();
-                }
-            }
-            
-            // Client-side fallback notification
-            var badgeNotif = document.getElementById("notif-badge-morador");
-            var countNotif = badgeNotif ? (parseInt(badgeNotif.getAttribute("data-count")) || 0) : 0;
-            var lastCountNotif = parseInt(localStorage.getItem("morador_notif_count")) || 0;
-            if (countNotif > lastCountNotif) {
-                if ("Notification" in window && Notification.permission === "granted") {
-                    new Notification('{{ condominio_atual.nome|default:"KSTech Condomínios" }}', { 
-                        body: 'Você tem uma nova notificação ou atualização.',
-                        icon: '/static/img/icon-192.png'
-                    });
-                }
-            }
-            localStorage.setItem("morador_notif_count", countNotif);
-        });
-        
-    </script>
+    <script src="{% static 'js/push_manager.js' %}?v=20261229" defer></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>

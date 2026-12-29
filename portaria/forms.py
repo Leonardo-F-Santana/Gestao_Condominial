@@ -485,7 +485,7 @@ class MoradorPerfilForm(forms.ModelForm):
 
             if commit:
 
-                self.user.save()
+                self.user.save(update_fields=['username', 'email'])
 
         if commit:
 
@@ -498,8 +498,6 @@ class SindicoPerfilForm(forms.ModelForm):
     username = forms.CharField(label="Usuário (Login)", required=True)
 
     email = forms.EmailField(label="E-mail", required=False)
-
-    receber_push = forms.BooleanField(label="Receber Notificações Push", required=False)
 
     class Meta:
 
@@ -529,8 +527,6 @@ class SindicoPerfilForm(forms.ModelForm):
 
             self.fields['email'].widget.attrs.update({'class': 'form-control'})
 
-            self.fields['receber_push'].initial = self.user.receber_push
-
     def clean_email(self):
 
         email = self.cleaned_data.get('email')
@@ -547,11 +543,9 @@ class SindicoPerfilForm(forms.ModelForm):
 
             self.user.email = self.cleaned_data['email']
 
-            self.user.receber_push = self.cleaned_data['receber_push']
-
             if commit:
 
-                self.user.save()
+                self.user.save(update_fields=['username', 'email'])
 
         if commit:
 

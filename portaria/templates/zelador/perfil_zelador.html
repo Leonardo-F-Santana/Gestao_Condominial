@@ -46,7 +46,32 @@
                 <i class="bi bi-save me-2"></i> Salvar Alterações
             </button>
         </form>
-        
+
+        <hr class="my-4 border-secondary opacity-25">
+        <div data-push-panel>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                <h5 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-bell-fill text-warning me-2"></i>Notificações Push
+                </h5>
+                <span class="badge rounded-pill bg-secondary text-white" data-push-status-badge>Verificando...</span>
+            </div>
+            <p class="text-muted small mb-3" data-push-status-detail>
+                Alertas no seu celular quando novas Ordens de Serviço ou avisos forem atribuídos.
+            </p>
+
+            <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="push-switch" data-push-toggle style="cursor: pointer;" {% if request.user.receber_push %}checked{% endif %}>
+                <label class="form-check-label fw-semibold ms-2" for="push-switch" style="cursor: pointer;">
+                    Receber Notificações Push
+                </label>
+            </div>
+
+            <button type="button" class="btn btn-outline-primary btn-sm rounded-pill px-3 fw-semibold" data-push-test-btn disabled>
+                <i class="bi bi-send-check me-1"></i> Enviar notificação de teste
+            </button>
+            <div class="small mt-2 d-none" data-push-feedback role="status" aria-live="polite"></div>
+        </div>
+
         <hr class="my-4 border-secondary opacity-25">
         <h5 class="fw-bold mb-3 text-dark"><i class="bi bi-key-fill text-warning me-2"></i>Segurança</h5>
         

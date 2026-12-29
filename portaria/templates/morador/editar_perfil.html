@@ -45,22 +45,10 @@
                 {% if form.email.errors %}<div class="text-danger small">{{ form.email.errors }}</div>{% endif %}
             </div>
 
-            
-            <hr class="my-4 border-secondary opacity-25">
-            <h5 class="fw-bold mb-3 text-stone-600"><i class="bi bi-bell-fill text-warning me-2"></i>Notificações</h5>
-
-            <div class="form-check form-switch mb-2">
-              <input class="form-check-input" type="checkbox" id="push-switch" name="receber_push" style="cursor: pointer;" {% if request.user.receber_push %}checked{% endif %}>
-              <label class="form-check-label fw-semibold text-stone-600 ms-2" for="push-switch" style="cursor: pointer;">
-                  Receber Notificações Push
-              </label>
-            </div>
-            <p class="text-muted small mb-4 ms-1">Alertas no seu celular quando houver novidades no condomínio.</p>
-
             <button type="submit" class="btn btn-gradient w-100 mb-3 btn-rounded-50">
                 <i class="bi bi-save me-2"></i> Salvar Alterações
             </button>
-            
+
             <a href="{% url 'alterar_senha' %}" class="btn btn-outline-secondary w-100 rounded-pill">
                 <i class="bi bi-key me-2"></i> Alterar Minha Senha
             </a>
@@ -68,44 +56,29 @@
     </div>
 </div>
 
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    const switchPush = document.getElementById('push-switch');
-    
-    
-    
-    if (switchPush.checked && 'serviceWorker' in navigator && 'PushManager' in window) {
-        if (typeof assinarNotificacoes === 'function') {
-            assinarNotificacoes();
-        }
-    }
+<div class="glass-card mt-4" data-push-panel>
+    <div class="card-body p-4">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <h5 class="fw-bold mb-0 text-stone-600">
+                <i class="bi bi-bell-fill text-warning me-2"></i>Notificações Push
+            </h5>
+            <span class="badge rounded-pill bg-secondary text-white" data-push-status-badge>Verificando...</span>
+        </div>
+        <p class="text-muted small mb-3" data-push-status-detail>
+            Alertas no seu celular quando houver novidades no condomínio.
+        </p>
 
-    
-    switchPush.addEventListener('change', function() {
-        let isEnabled = this.checked;
+        <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="push-switch" data-push-toggle style="cursor: pointer;" {% if request.user.receber_push %}checked{% endif %}>
+            <label class="form-check-label fw-semibold text-stone-600 ms-2" for="push-switch" style="cursor: pointer;">
+                Receber Notificações Push
+            </label>
+        </div>
 
-        if (isEnabled) {
-            
-            if (typeof assinarNotificacoes === 'function') {
-                assinarNotificacoes();
-            }
-        }
-
-        
-        fetch('/atualizar_preferencia_push/', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRFToken': '{{ csrf_token }}'
-            },
-            body: JSON.stringify({'valor': isEnabled})
-        }).then(response => {
-            if (response.ok) {
-                console.log("Preferencia de Push salva como " + isEnabled);
-            }
-        });
-    });
-
-});
-</script>
+        <button type="button" class="btn btn-outline-primary btn-sm rounded-pill px-3 fw-semibold" data-push-test-btn disabled>
+            <i class="bi bi-send-check me-1"></i> Enviar notificação de teste
+        </button>
+        <div class="small mt-2 d-none" data-push-feedback role="status" aria-live="polite"></div>
+    </div>
+</div>
 {% endblock %}

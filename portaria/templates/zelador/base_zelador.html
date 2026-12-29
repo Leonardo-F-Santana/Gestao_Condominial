@@ -278,110 +278,22 @@
         </a>
     </nav>
 
+    {% if request.user.is_authenticated %}
+    <div id="ks-push-config" hidden
+         data-vapid-key="{{ VAPID_PUBLIC_KEY }}"
+         data-receber-push="{% if request.user.receber_push %}1{% else %}0{% endif %}"
+         data-perfil="zelador"
+         data-sw-url="{% static 'sw.js' %}"
+         data-subscribe-url="{% url 'salvar_inscricao_push' %}"
+         data-unsubscribe-url="{% url 'remover_subscricao' %}"
+         data-pref-url="{% url 'atualizar_preferencia_push' %}"
+         data-test-url="{% url 'testar_push' %}"
+         data-logout-url="{% url 'logout' %}"
+         data-csrf-token="{{ csrf_token }}"></div>
+    {% endif %}
+
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
-    <script>
-        function urlBase64ToUint8Array(base64String) {
-            const padding = '='.repeat((4 - base64String.length % 4) % 4);
-            const base64 = (base64String + padding).replace(/\-/g, '+').replace(/_/g, '/');
-            const rawData = window.atob(base64);
-            const outputArray = new Uint8Array(rawData.length);
-            for (let i = 0; i < rawData.length; ++i) {
-                outputArray[i] = rawData.charCodeAt(i);
-            }
-            return outputArray;
-        }
-
-        function assinarNotificacoes() {
-            if ('serviceWorker' in navigator && 'PushManager' in window) {
-                navigator.serviceWorker.register('/static/sw.js').then(function(registration) {
-                    async function fazerSubscribe() {
-                        try {
-                            const vapidPublicKey = "{{ VAPID_PUBLIC_KEY|escapejs }}";
-                            if (!vapidPublicKey) return;
-                            const convertedVapidKey = urlBase64ToUint8Array(vapidPublicKey);
-                            const subscribeOptions = {
-                                userVisibleOnly: true,
-                                applicationServerKey: convertedVapidKey
-                            };
-
-                            let subscription;
-                            try {
-                                subscription = await registration.pushManager.subscribe(subscribeOptions);
-                            } catch (error) {
-                                if (error && error.name === 'InvalidStateError') {
-                                    const existingSub = await registration.pushManager.getSubscription();
-                                    if (!existingSub) {
-                                        console.error('Falha ao subscrever push:', error);
-                                        return;
-                                    }
-                                    await existingSub.unsubscribe();
-                                    subscription = await registration.pushManager.subscribe(subscribeOptions);
-                                } else {
-                                    throw error;
-                                }
-                            }
-
-                            const response = await fetch('/api/push/subscribe/', {
-                                method: 'POST',
-                                headers: {
-                                    'Content-Type': 'application/json',
-                                    'X-CSRFToken': '{{ csrf_token }}'
-                                },
-                                body: JSON.stringify(subscription)
-                            });
-                            if (response.ok) {
-                                console.log("Subscrição push do zelador guardada com sucesso!");
-                            }
-                        } catch (error) {
-                            console.error('Falha ao subscrever push:', error);
-                        }
-                    }
-
-                    if (registration.active) {
-                        fazerSubscribe();
-                    } else {
-                        let motor = registration.installing || registration.waiting;
-                        if (motor) {
-                            motor.addEventListener('statechange', function(e) {
-                                if (e.target.state === 'activated') {
-                                    fazerSubscribe();
-                                }
-                            });
-                        }
-                    }
-                });
-            }
-        }
-
-        document.addEventListener("DOMContentLoaded", function() {
-            if ("Notification" in window) {
-                if (Notification.permission !== "granted" && Notification.permission !== "denied") {
-                    Notification.requestPermission().then(function(permission) {
-                        if (permission === "granted") {
-                            assinarNotificacoes();
-                        }
-                    });
-                } else if (Notification.permission === "granted") {
-                    assinarNotificacoes();
-                }
-            }
-
-            var badge = document.getElementById("notif-badge");
-            var count = badge ? (parseInt(badge.getAttribute("data-count")) || 0) : 0;
-            var lastCount = parseInt(localStorage.getItem("zelador_notif_count")) || 0;
-
-            if (count > lastCount) {
-                if ("Notification" in window && Notification.permission === "granted") {
-                    new Notification('{{ condominio_atual.nome|default:"KSTech Condomínios" }}', {
-                        body: 'Você tem uma nova Ordem de Serviço ou Ocorrência.',
-                        icon: '/static/img/icon-192.png'
-                    });
-                }
-            }
-
-            localStorage.setItem("zelador_notif_count", count);
-        });
-    </script>
+    <script src="{% static 'js/push_manager.js' %}?v=20261229" defer></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>

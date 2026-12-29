@@ -1284,12 +1284,11 @@ def completar_cadastro(request):
 
     })
 
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
 
-@csrf_exempt
 
 @login_required
-
+@require_POST
 def atualizar_preferencia_push(request):
 
     pass

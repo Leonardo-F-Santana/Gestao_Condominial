@@ -392,6 +392,178 @@ class WebPushAutomatedTests(TestCase):
         self.assertFalse(resp_vazio.json()['ok'])
         self.assertEqual(resp_vazio.json()['enviadas'], 0)
 
+    def test_csrf_obrigatorio_nas_rotas_push(self):
+        import json
+
+        client_csrf = Client(enforce_csrf_checks=True)
+        client_csrf.force_login(self.user)
+
+        rotas_payloads = [
+            (
+                reverse('salvar_inscricao_push'),
+                {
+                    'endpoint': 'https://fcm.googleapis.com/fcm/send/csrf-test-ep',
+                    'keys': {'p256dh': 'k_csrf', 'auth': 'a_csrf'},
+                },
+            ),
+            (
+                reverse('atualizar_preferencia_push'),
+                {'valor': True},
+            ),
+            (
+                reverse('remover_subscricao'),
+                {'endpoint': 'https://fcm.googleapis.com/fcm/send/csrf-test-ep', 'manter_preferencia': True},
+            ),
+        ]
+
+        # Sem token CSRF -> 403 Forbidden nas 3 rotas
+        for url, payload in rotas_payloads:
+            resp_403 = client_csrf.post(url, data=json.dumps(payload), content_type='application/json')
+            self.assertEqual(resp_403.status_code, 403, f'Esperado 403 sem CSRF em {url}')
+
+        # Com token CSRF válido -> 200 OK nas 3 rotas
+        client_csrf.get(reverse('alterar_senha'))
+        csrf_token = client_csrf.cookies['csrftoken'].value
+        for url, payload in rotas_payloads:
+            resp_200 = client_csrf.post(
+                url,
+                data=json.dumps(payload),
+                content_type='application/json',
+                HTTP_X_CSRFTOKEN=csrf_token,
+            )
+            self.assertEqual(resp_200.status_code, 200, f'Esperado 200 com CSRF em {url}')
+
+    def test_remover_subscricao_manter_preferencia_e_protecao_multidispositivo(self):
+        import json
+
+        ep_celular_2 = 'https://fcm.googleapis.com/fcm/send/segundo-aparelho'
+        sub_2 = PushSubscription.objects.create(
+            usuario=self.user, endpoint=ep_celular_2, p256dh='k2', auth='a2'
+        )
+        url_unsub = reverse('remover_subscricao')
+        client = Client()
+        client.force_login(self.user)
+
+        # 1) Logout (manter_preferencia=True) com endpoint vazio -> não apaga nada nem altera receber_push
+        resp_vazio = client.post(
+            url_unsub,
+            data=json.dumps({'endpoint': '', 'manter_preferencia': True}),
+            content_type='application/json',
+        )
+        self.assertEqual(resp_vazio.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.receber_push)
+        self.assertEqual(PushSubscription.objects.filter(usuario=self.user).count(), 2)
+
+        # 2) Logout (manter_preferencia=True) com endpoint do aparelho 1 -> remove só aparelho 1, preserva aparelho 2 e receber_push=True
+        resp_logout = client.post(
+            url_unsub,
+            data=json.dumps({'endpoint': self.inscricao.endpoint, 'manter_preferencia': True}),
+            content_type='application/json',
+        )
+        self.assertEqual(resp_logout.status_code, 200)
+        self.assertTrue(resp_logout.json()['receber_push'])
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.receber_push)
+        self.assertFalse(PushSubscription.objects.filter(pk=self.inscricao.pk).exists())
+        self.assertTrue(PushSubscription.objects.filter(pk=sub_2.pk).exists())
+
+        # 3) Desligar no perfil (manter_preferencia=False) -> remove endpoint e define receber_push=False
+        resp_off = client.post(
+            url_unsub,
+            data=json.dumps({'endpoint': ep_celular_2, 'manter_preferencia': False}),
+            content_type='application/json',
+        )
+        self.assertEqual(resp_off.status_code, 200)
+        self.assertFalse(resp_off.json()['receber_push'])
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.receber_push)
+        self.assertFalse(PushSubscription.objects.filter(pk=sub_2.pk).exists())
+
+    def test_perfis_portaria_renderizam_push_manager_e_preservam_preferencia(self):
+        from .models import Porteiro, Zelador
+
+        # 1) Morador
+        Morador.objects.create(
+            usuario=self.user, condominio=self.cond_a, nome='Morador Push UI',
+            bloco='A', apartamento='101', status_aprovacao='APROVADO',
+        )
+        c_mor = Client()
+        c_mor.force_login(self.user)
+        resp_mor = c_mor.get(reverse('editar_perfil_morador'))
+        self.assertEqual(resp_mor.status_code, 200)
+        self.assertContains(resp_mor, 'push_manager.js')
+        self.assertContains(resp_mor, 'id="ks-push-config"')
+        self.assertContains(resp_mor, 'data-csrf-token=')
+        self.assertContains(resp_mor, 'data-push-panel')
+        self.assertContains(resp_mor, 'Enviar notificação de teste')
+
+        # 2) Síndico + preservação de receber_push ao salvar formulário de perfil
+        u_sind = User.objects.create_user(
+            username='sind_push_ui', password='Password@123', tipo_usuario='sindico', receber_push=True
+        )
+        u_sind.condominios.add(self.cond_a)
+        Sindico.objects.create(usuario=u_sind, condominio=self.cond_a, nome='Síndico Push UI')
+        c_sind = Client()
+        c_sind.force_login(u_sind)
+        resp_sind = c_sind.get(reverse('editar_perfil_sindico'))
+        self.assertEqual(resp_sind.status_code, 200)
+        self.assertContains(resp_sind, 'push_manager.js')
+        self.assertContains(resp_sind, 'data-push-panel')
+        self.assertContains(resp_sind, 'Enviar notificação de teste')
+        self.assertNotContains(resp_sind, 'Notification.requestPermission')
+
+        # Salvar telefone no perfil do síndico não sobrescreve receber_push=True
+        resp_sind_post = c_sind.post(
+            reverse('editar_perfil_sindico'),
+            {'username': u_sind.username, 'email': 'sind@example.com', 'telefone': '11999990000'},
+        )
+        self.assertEqual(resp_sind_post.status_code, 302)
+        u_sind.refresh_from_db()
+        self.assertTrue(u_sind.receber_push)
+
+        # 3) Zelador
+        u_zel = User.objects.create_user(
+            username='zel_push_ui', password='Password@123', tipo_usuario='zelador', receber_push=False
+        )
+        u_zel.condominios.add(self.cond_a)
+        Zelador.objects.create(usuario=u_zel, condominio=self.cond_a, nome='Zelador Push UI')
+        c_zel = Client()
+        c_zel.force_login(u_zel)
+        resp_zel = c_zel.get(reverse('perfil_zelador'))
+        self.assertEqual(resp_zel.status_code, 200)
+        self.assertContains(resp_zel, 'push_manager.js')
+        self.assertContains(resp_zel, 'data-push-panel')
+        self.assertContains(resp_zel, 'Enviar notificação de teste')
+        self.assertNotContains(resp_zel, 'Notification.requestPermission')
+
+        # 4) Portaria (base.html)
+        u_port = User.objects.create_user(
+            username='port_push_ui', password='Password@123', tipo_usuario='porteiro', receber_push=False
+        )
+        u_port.condominios.add(self.cond_a)
+        Porteiro.objects.create(usuario=u_port, condominio=self.cond_a, nome='Porteiro Push UI')
+        c_port = Client()
+        c_port.force_login(u_port)
+        resp_port = c_port.get(reverse('home'))
+        self.assertEqual(resp_port.status_code, 200)
+        self.assertContains(resp_port, 'push_manager.js')
+        self.assertContains(resp_port, 'id="ks-push-config"')
+        self.assertContains(resp_port, 'id="modalPushPortaria"')
+        self.assertContains(resp_port, 'data-push-panel')
+        self.assertContains(resp_port, 'Enviar notificação de teste')
+
+    def test_push_manager_js_sem_innerhtml_ou_insertadjacenthtml(self):
+        import os
+        from django.conf import settings
+
+        caminho_js = os.path.join(str(settings.BASE_DIR), 'static', 'js', 'push_manager.js')
+        self.assertTrue(os.path.isfile(caminho_js))
+        with open(caminho_js, 'r', encoding='utf-8') as f:
+            conteudo = f.read()
+        self.assertNotIn('innerHTML', conteudo)
+        self.assertNotIn('insertAdjacentHTML', conteudo)
+
 
 from datetime import timedelta
 from django.utils import timezone

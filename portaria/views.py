@@ -1672,10 +1672,8 @@ import json
 
 from django.http import JsonResponse
 
-@csrf_exempt
-
 @login_required
-
+@require_POST
 def salvar_inscricao_push(request):
 
     if request.user.is_authenticated and request.method == 'POST':
@@ -1787,47 +1785,48 @@ def testar_push(request):
         status=resultado['status_code'],
     )
 
-@csrf_exempt
-
 @login_required
-
+@require_POST
 def remover_subscricao(request):
-
-    pass
-
-    if request.user.is_authenticated and request.method == 'POST':
-
+    """
+    Remove a inscrição WebPush do dispositivo atual.
+    - manter_preferencia=False (padrão, desligar no perfil): desativa receber_push e remove o endpoint informado.
+    - manter_preferencia=True (logout em aparelho compartilhado): remove SOMENTE a inscrição do endpoint
+      informado (se não vazio), preservando receber_push e outros dispositivos do usuário intactos.
+    """
+    data = {}
+    if request.body:
         try:
-
-            data = json.loads(request.body)
-
-            endpoint = data.get('endpoint')
-
-            request.user.receber_push = False
-
-            request.user.save(update_fields=['receber_push'])
-
-            print(f"[RADAR] Preferência de Push desativada para {request.user.username}")
-
-            if endpoint:
-
-                PushSubscription.objects.filter(usuario=request.user, endpoint=endpoint).delete()
-
-                print(f"[RADAR] Subscrição endpoint removida para o logado {request.user.username}")
-
-            return JsonResponse({'status': 'sucesso', 'mensagem': 'Subscrição e preferências removidas.'})
-
+            parsed = json.loads(request.body)
+            if isinstance(parsed, dict):
+                data = parsed
         except json.JSONDecodeError:
+            return JsonResponse({'status': 'error', 'mensagem': 'Payload JSON inválido.'}, status=400)
 
-            print("[RADAR ERRO] Falha ao decodificar JSON na remoção de subscrição.")
+    endpoint = (data.get('endpoint') or '').strip()
+    raw_manter = data.get('manter_preferencia', False)
+    if isinstance(raw_manter, str):
+        manter_preferencia = raw_manter.strip().lower() in ('true', '1', 'yes', 'on')
+    else:
+        manter_preferencia = bool(raw_manter)
 
-            request.user.receber_push = False
+    if endpoint:
+        PushSubscription.objects.filter(usuario=request.user, endpoint=endpoint).delete()
 
-            request.user.save(update_fields=['receber_push'])
+    if not manter_preferencia:
+        request.user.receber_push = False
+        request.user.save(update_fields=['receber_push'])
 
-            return JsonResponse({'status': 'sucesso', 'mensagem': 'Desativado.'})
-
-    return JsonResponse({'status': 'erro', 'mensagem': 'Requisição inválida.'}, status=400)
+    return JsonResponse({
+        'status': 'sucesso',
+        'receber_push': request.user.receber_push,
+        'manter_preferencia': manter_preferencia,
+        'mensagem': (
+            'Dispositivo desvinculado mantendo sua preferência em outros aparelhos.'
+            if manter_preferencia
+            else 'Subscrição e preferências removidas.'
+        ),
+    })
 
 # ----------------------------------------------------
 # NOVO MÓDULO: VOTAÇÃO ONLINE / ASSEMBLEIA DIGITAL
