@@ -499,29 +499,47 @@
         function assinarNotificacoes() {
             if ('serviceWorker' in navigator && 'PushManager' in window) {
                 navigator.serviceWorker.register('/static/sw.js').then(function(registration) {
-                    function fazerSubscribe() {
-                        const vapidPublicKey = "{{ VAPID_PUBLIC_KEY|escapejs }}";
-                        if (!vapidPublicKey) return;
-                        const convertedVapidKey = urlBase64ToUint8Array(vapidPublicKey);
-                        registration.pushManager.subscribe({
-                            userVisibleOnly: true,
-                            applicationServerKey: convertedVapidKey
-                        }).then(function(subscription) {
-                            fetch('/api/push/subscribe/', {
+                    async function fazerSubscribe() {
+                        try {
+                            const vapidPublicKey = "{{ VAPID_PUBLIC_KEY|escapejs }}";
+                            if (!vapidPublicKey) return;
+                            const convertedVapidKey = urlBase64ToUint8Array(vapidPublicKey);
+                            const subscribeOptions = {
+                                userVisibleOnly: true,
+                                applicationServerKey: convertedVapidKey
+                            };
+
+                            let subscription;
+                            try {
+                                subscription = await registration.pushManager.subscribe(subscribeOptions);
+                            } catch (error) {
+                                if (error && error.name === 'InvalidStateError') {
+                                    const existingSub = await registration.pushManager.getSubscription();
+                                    if (!existingSub) {
+                                        console.error('Falha ao subscrever push:', error);
+                                        return;
+                                    }
+                                    await existingSub.unsubscribe();
+                                    subscription = await registration.pushManager.subscribe(subscribeOptions);
+                                } else {
+                                    throw error;
+                                }
+                            }
+
+                            const response = await fetch('/api/push/subscribe/', {
                                 method: 'POST',
                                 headers: {
                                     'Content-Type': 'application/json',
                                     'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]') ? document.querySelector('[name=csrfmiddlewaretoken]').value : ''
                                 },
                                 body: JSON.stringify(subscription)
-                            }).then(response => {
-                                if(response.ok) {
-                                    console.log("Subscrição push do síndico guardada com sucesso!");
-                                }
                             });
-                        }).catch(function(error) {
+                            if (response.ok) {
+                                console.log("Subscrição push do síndico guardada com sucesso!");
+                            }
+                        } catch (error) {
                             console.error('Falha ao subscrever push:', error);
-                        });
+                        }
                     }
 
                     if (registration.active) {

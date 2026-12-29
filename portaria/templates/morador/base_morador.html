@@ -365,36 +365,52 @@
                     console.log("SW Registado. Verificando estado do motor...");
 
                     
-                    function fazerSubscribe() {
-                        
-                        const vapidPublicKey = "{{ VAPID_PUBLIC_KEY|escapejs }}";
-                        if (!vapidPublicKey) return;
-                        
-                        const convertedVapidKey = urlBase64ToUint8Array(vapidPublicKey);
+                    async function fazerSubscribe() {
+                        try {
+                            const vapidPublicKey = "{{ VAPID_PUBLIC_KEY|escapejs }}";
+                            if (!vapidPublicKey) return;
 
-                        registration.pushManager.subscribe({
-                            userVisibleOnly: true,
-                            applicationServerKey: convertedVapidKey
-                        }).then(function(subscription) {
+                            const convertedVapidKey = urlBase64ToUint8Array(vapidPublicKey);
+                            const subscribeOptions = {
+                                userVisibleOnly: true,
+                                applicationServerKey: convertedVapidKey
+                            };
+
+                            let subscription;
+                            try {
+                                subscription = await registration.pushManager.subscribe(subscribeOptions);
+                            } catch (error) {
+                                if (error && error.name === 'InvalidStateError') {
+                                    const existingSub = await registration.pushManager.getSubscription();
+                                    if (!existingSub) {
+                                        console.error('❌ Falha ao subscrever o push no navegador:', error);
+                                        return;
+                                    }
+                                    await existingSub.unsubscribe();
+                                    subscription = await registration.pushManager.subscribe(subscribeOptions);
+                                } else {
+                                    throw error;
+                                }
+                            }
+
                             console.log("Telemóvel inscrito no Google! Enviando para a KS Tech...");
-                            
-                            fetch('/api/push/subscribe/', {
+
+                            const response = await fetch('/api/push/subscribe/', {
                                 method: 'POST',
                                 headers: {
                                     'Content-Type': 'application/json',
-                                    'X-CSRFToken': '{{ csrf_token }}' 
+                                    'X-CSRFToken': '{{ csrf_token }}'
                                 },
                                 body: JSON.stringify(subscription)
-                            }).then(response => {
-                                if(response.ok) {
-                                    console.log("✅ Subscrição guardada no banco de dados com sucesso!");
-                                } else {
-                                    console.error("❌ O Django recusou a subscrição.");
-                                }
                             });
-                        }).catch(function(error) {
+                            if (response.ok) {
+                                console.log("✅ Subscrição guardada no banco de dados com sucesso!");
+                            } else {
+                                console.error("❌ O Django recusou a subscrição.");
+                            }
+                        } catch (error) {
                             console.error('❌ Falha ao subscrever o push no navegador:', error);
-                        });
+                        }
                     }
 
                     
