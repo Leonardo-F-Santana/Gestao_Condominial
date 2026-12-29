@@ -4,6 +4,8 @@ import hmac
 
 import json
 
+import os
+
 import re
 
 import threading
@@ -14,7 +16,7 @@ from pywebpush import WebPushException
 
 from django.conf import settings
 
-from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ObjectDoesNotExist, SuspiciousFileOperation
 
 from django.core.signing import BadSignature, Signer, b64_decode, b64_encode
 
@@ -25,6 +27,8 @@ from django.db.models import Count, F, Q
 from django.urls import reverse
 
 from django.utils import timezone
+
+from django.utils._os import safe_join
 
 from .models import AreaComum, Condominio, Morador, Pauta, PushSubscription, Reserva, Voto
 
@@ -394,6 +398,50 @@ def enviar_push_teste_usuario(usuario, endpoint=None, link='/'):
         'removidas': removidas,
         'mensagem': 'Não foi possível entregar a notificação de teste. Reative as notificações neste dispositivo e tente novamente.',
     }
+
+
+MIME_LOGO_CONDOMINIO = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+}
+
+
+def obter_caminho_logo_condominio(condominio):
+    """
+    Valida e resolve o caminho absoluto e o MIME type real da logo de um condomínio
+    em MEDIA_ROOT usando safe_join + os.path.isfile, retornando (None, None) se
+    ausente, inválida ou fora de MEDIA_ROOT.
+    """
+    if not condominio:
+        return None, None
+    logo = getattr(condominio, 'logo', None)
+    logo_name = getattr(logo, 'name', '') if logo else ''
+    if not logo_name:
+        return None, None
+
+    media_root = os.path.abspath(str(settings.MEDIA_ROOT))
+    try:
+        full_path = safe_join(media_root, logo_name)
+    except (SuspiciousFileOperation, ValueError):
+        return None, None
+
+    if not os.path.isfile(full_path):
+        return None, None
+
+    ext = os.path.splitext(full_path)[1].lower()
+    content_type = MIME_LOGO_CONDOMINIO.get(ext)
+    if not content_type:
+        return None, None
+
+    return full_path, content_type
+
+
+def condominio_logo_disponivel(condominio):
+    """Retorna True somente se a logo do condomínio existir em disco com extensão suportada."""
+    full_path, _ = obter_caminho_logo_condominio(condominio)
+    return bool(full_path)
 
 
 def obter_icone_push_condominio(condominio):

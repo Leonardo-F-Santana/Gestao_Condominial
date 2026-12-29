@@ -1,7 +1,11 @@
 from django.conf import settings
 
 from .models import Notificacao
-from .utils import obter_pautas_pendentes_morador, resolver_condominio_ativo
+from .utils import (
+    condominio_logo_disponivel,
+    obter_pautas_pendentes_morador,
+    resolver_condominio_ativo,
+)
 
 def condominio_info(request):
 
@@ -13,9 +17,17 @@ def condominio_info(request):
 
         if condominio:
 
-            return {'condominio_atual': condominio, 'VAPID_PUBLIC_KEY': vapid_public_key}
+            return {
+                'condominio_atual': condominio,
+                'condominio_atual_logo_disponivel': condominio_logo_disponivel(condominio),
+                'VAPID_PUBLIC_KEY': vapid_public_key,
+            }
 
-    return {'condominio_atual': None, 'VAPID_PUBLIC_KEY': vapid_public_key}
+    return {
+        'condominio_atual': None,
+        'condominio_atual_logo_disponivel': False,
+        'VAPID_PUBLIC_KEY': vapid_public_key,
+    }
 
 def notificacoes(request):
 

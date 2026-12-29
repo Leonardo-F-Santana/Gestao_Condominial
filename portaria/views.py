@@ -33,9 +33,11 @@ from django_ratelimit.decorators import ratelimit
 from .models import Visitante, Morador, Encomenda, Solicitacao, Notificacao, Sindico, Porteiro, Condominio, Mensagem, PushSubscription, Reserva
 
 from .utils import (
+    condominio_logo_disponivel,
     disparar_push_em_lote,
     disparar_push_individual,
     enviar_push_teste_usuario,
+    obter_caminho_logo_condominio,
     obter_icone_push_condominio,
     resolver_condominio_ativo,
 )
@@ -427,6 +429,8 @@ def cadastro_morador(request, codigo_convite):
     return render(request, 'cadastro_morador.html', {
 
         'condominio': condominio,
+
+        'condominio_logo_disponivel': condominio_logo_disponivel(condominio),
 
         'form_data': form_data
 
@@ -2135,36 +2139,21 @@ def servir_midia_protegida(request, path):
     return response
 
 
+@require_http_methods(["GET", "HEAD"])
 def logo_publica_condominio(request, codigo_convite):
     """
     Rota institucional somente-leitura escopada por UUID (codigo_convite)
     exclusivamente para a logo do condomínio no manifest PWA dinâmico e og:image de convites.
     """
     condominio = get_object_or_404(Condominio, codigo_convite=codigo_convite)
-    if not condominio.logo or not condominio.logo.name:
+    full_path, content_type = obter_caminho_logo_condominio(condominio)
+    if not full_path or not content_type:
         raise Http404("Logo não encontrada.")
 
-    media_root = os.path.abspath(str(settings.MEDIA_ROOT))
-    try:
-        full_path = safe_join(media_root, condominio.logo.name)
-    except (SuspiciousFileOperation, ValueError):
-        raise Http404("Logo não encontrada.")
+    with open(full_path, 'rb') as arquivo_logo:
+        conteudo_logo = arquivo_logo.read()
 
-    if not os.path.isfile(full_path):
-        raise Http404("Logo não encontrada.")
-
-    ext = os.path.splitext(full_path)[1].lower()
-    mime_imagem = {
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg',
-        '.png': 'image/png',
-        '.webp': 'image/webp',
-        '.gif': 'image/gif',
-    }
-    if ext not in mime_imagem:
-        raise Http404("Logo inválida.")
-
-    response = FileResponse(open(full_path, 'rb'), content_type=mime_imagem[ext])
+    response = HttpResponse(conteudo_logo, content_type=content_type)
     response['X-Content-Type-Options'] = 'nosniff'
     response['Cache-Control'] = 'public, max-age=3600'
     return response
@@ -2958,35 +2947,53 @@ def convite_rota(request, token):
 # ----------------------------------------------------
 # MANIFEST.JSON DINÂMICO (PWA)
 # ----------------------------------------------------
+@require_http_methods(["GET", "HEAD"])
 def manifest_dinamico(request, codigo_convite):
     condominio = get_object_or_404(Condominio, codigo_convite=codigo_convite)
-    icone_url = (
-        reverse('logo_publica_condominio', kwargs={'codigo_convite': condominio.codigo_convite})
-        if condominio.logo
-        else "/static/img/icon-512.png"
-    )
-    
+    full_path, logo_mime = obter_caminho_logo_condominio(condominio)
+
+    if full_path and logo_mime:
+        icone_url = reverse(
+            'logo_publica_condominio',
+            kwargs={'codigo_convite': condominio.codigo_convite},
+        )
+        icons = [
+            {"src": icone_url, "sizes": "192x192", "type": logo_mime, "purpose": "any"},
+            {"src": icone_url, "sizes": "512x512", "type": logo_mime, "purpose": "any"},
+            {"src": icone_url, "sizes": "192x192", "type": logo_mime, "purpose": "maskable"},
+            {"src": icone_url, "sizes": "512x512", "type": logo_mime, "purpose": "maskable"},
+        ]
+    else:
+        icons = [
+            {"src": "/static/img/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": "/static/img/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+            {"src": "/static/img/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
+            {"src": "/static/img/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+        ]
+
+    nome_condo = (condominio.nome or 'Condomínio').strip()
+    short_name = nome_condo[:12].strip() or 'Condomínio'
+
     manifest_data = {
-        "name": condominio.nome,
-        "short_name": condominio.nome[:12],
+        "id": f"/?condominio={condominio.codigo_convite}",
+        "name": nome_condo,
+        "short_name": short_name,
         "description": "Sistema de Gestão Condominial",
-        "gcm_sender_id": "103953800507",
         "start_url": "/",
         "scope": "/",
         "display": "standalone",
         "background_color": "#ffffff",
         "theme_color": "#3A89C9",
         "orientation": "portrait",
-        "icons": [
-            {"src": icone_url, "sizes": "192x192", "type": "image/png", "purpose": "any"},
-            {"src": icone_url, "sizes": "512x512", "type": "image/png", "purpose": "any"},
-            {"src": icone_url, "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
-            {"src": icone_url, "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
-        ]
+        "icons": icons,
     }
-    
-    response = JsonResponse(manifest_data)
+
+    response = JsonResponse(
+        manifest_data,
+        content_type="application/manifest+json; charset=utf-8",
+    )
     response["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response["X-Content-Type-Options"] = "nosniff"
     return response
 
 

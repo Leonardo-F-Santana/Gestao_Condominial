@@ -7,9 +7,12 @@
     <title>Cadastro de Morador — {{ condominio.nome }}</title>
     <link rel="icon" href="/img/logo.ico" type="image/x-icon">
     <link rel="manifest" href="{% url 'manifest_dinamico' codigo_convite=condominio.codigo_convite %}?v={% now 'U' %}">
-    <meta name="theme-color" content="#0f172a">
+    <meta name="theme-color" content="#3A89C9">
+    <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <link rel="apple-touch-icon" href="/static/img/icon-192.png">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="{{ condominio.nome }}">
+    <link rel="apple-touch-icon" href="{% if condominio_logo_disponivel %}{% url 'logo_publica_condominio' codigo_convite=condominio.codigo_convite %}{% else %}/static/img/icon-192.png{% endif %}">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" rel="stylesheet">
     <link rel="stylesheet" href="{% static 'css/global.css' %}">

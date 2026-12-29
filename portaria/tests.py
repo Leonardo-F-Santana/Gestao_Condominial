@@ -2337,12 +2337,13 @@ class PwaSindicoPersonalizacaoTests(TestCase):
         self.assertEqual(resp_condo_manifest.json()['name'], 'Residencial Alfa')
         self.assertNotIn('App Exclusivo Síndico', resp_condo_manifest.content.decode('utf-8'))
 
-        # Portal do morador continua apontando para o manifest próprio e não o do síndico
+        # Portal do morador aponta para o manifest dinâmico do seu condomínio e nunca para o do síndico
         client_mor = Client()
         client_mor.force_login(self.user_morador)
         resp_mor = client_mor.get(reverse('morador_home'))
         self.assertEqual(resp_mor.status_code, 200)
-        self.assertContains(resp_mor, '<link rel="manifest" href="/static/manifest.json">')
+        url_manifest_condo = reverse('manifest_dinamico', kwargs={'codigo_convite': self.cond_a.codigo_convite})
+        self.assertContains(resp_mor, f'<link rel="manifest" href="{url_manifest_condo}">')
         self.assertNotContains(resp_mor, '/pwa/manifest/sindico/')
 
         # No Admin, apenas superusuário (Admin SaaS) acessa campos de personalização do PWA
@@ -2774,3 +2775,180 @@ class AdminUXIntegridadeTests(TestCase):
             set(u_sind.condominios.values_list('id', flat=True)),
             {self.cond_a.id, self.cond_b.id, self.cond_c.id},
         )
+
+
+class PwaWhiteLabelMoradorTests(TestCase):
+    def setUp(self):
+        import tempfile
+
+        self._tmp_dir = tempfile.TemporaryDirectory()
+        self._media_override = override_settings(MEDIA_ROOT=self._tmp_dir.name)
+        self._media_override.enable()
+
+        self.cond = Condominio.objects.create(nome='Residencial Sol Nascente')
+        self.user_morador = User.objects.create_user(
+            username='morador_pwa_wl',
+            password='Password@123',
+            tipo_usuario='morador',
+        )
+        self.user_morador.condominios.add(self.cond)
+        self.morador = Morador.objects.create(
+            usuario=self.user_morador,
+            condominio=self.cond,
+            nome='Morador White Label',
+            bloco='A',
+            apartamento='101',
+            status_aprovacao='APROVADO',
+        )
+        self.client_mor = Client()
+        self.client_mor.force_login(self.user_morador)
+
+    def tearDown(self):
+        self._media_override.disable()
+        self._tmp_dir.cleanup()
+
+    def _salvar_logo_em_disco(self, nome_arquivo, formato):
+        import os
+        from PIL import Image
+
+        subdir = os.path.join(self._tmp_dir.name, 'condominios', 'logos')
+        os.makedirs(subdir, exist_ok=True)
+        caminho_abs = os.path.join(subdir, nome_arquivo)
+        img = Image.new('RGB', (192, 192), color=(58, 137, 201))
+        img.save(caminho_abs, format=formato)
+        rel_path = f'condominios/logos/{nome_arquivo}'
+        self.cond.logo = rel_path
+        self.cond.save(update_fields=['logo'])
+        return rel_path
+
+    def test_manifest_dinamico_sem_logo_headers_json_e_fallback_sem_404(self):
+        import os
+        from django.conf import settings
+
+        url_manifest = reverse('manifest_dinamico', kwargs={'codigo_convite': self.cond.codigo_convite})
+        resp = Client().get(url_manifest)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp['Content-Type'], 'application/manifest+json; charset=utf-8')
+        self.assertEqual(resp['X-Content-Type-Options'], 'nosniff')
+        self.assertIn('no-store', resp['Cache-Control'])
+
+        data = resp.json()
+        self.assertEqual(data['id'], f'/?condominio={self.cond.codigo_convite}')
+        self.assertEqual(data['name'], 'Residencial Sol Nascente')
+        self.assertEqual(data['short_name'], 'Residencial')
+        self.assertEqual(data['start_url'], '/')
+        self.assertEqual(data['scope'], '/')
+        self.assertEqual(data['display'], 'standalone')
+        self.assertEqual(data['theme_color'], '#3A89C9')
+        self.assertEqual(data['background_color'], '#ffffff')
+        self.assertNotIn('gcm_sender_id', data)
+
+        icons = data['icons']
+        self.assertEqual(len(icons), 4)
+        esperados = [
+            ('/static/img/icon-192.png', '192x192', 'image/png', 'any'),
+            ('/static/img/icon-512.png', '512x512', 'image/png', 'any'),
+            ('/static/img/icon-maskable-192.png', '192x192', 'image/png', 'maskable'),
+            ('/static/img/icon-maskable-512.png', '512x512', 'image/png', 'maskable'),
+        ]
+        for icone, (src, sizes, mime, purpose) in zip(icons, esperados):
+            self.assertEqual(icone['src'], src)
+            self.assertEqual(icone['sizes'], sizes)
+            self.assertEqual(icone['type'], mime)
+            self.assertEqual(icone['purpose'], purpose)
+            arquivo_estatico = os.path.join(
+                str(settings.BASE_DIR),
+                src.lstrip('/').replace('/', os.sep),
+            )
+            self.assertTrue(os.path.isfile(arquivo_estatico), f'Ícone fallback ausente: {src}')
+
+        # POST não permitido
+        self.assertEqual(Client().post(url_manifest).status_code, 405)
+
+    def test_manifest_dinamico_e_logo_publica_mime_real_e_fallback_arquivo_ausente(self):
+        from .utils import condominio_logo_disponivel
+
+        url_manifest = reverse('manifest_dinamico', kwargs={'codigo_convite': self.cond.codigo_convite})
+        url_logo = reverse('logo_publica_condominio', kwargs={'codigo_convite': self.cond.codigo_convite})
+
+        # 1) Logo JPEG real em disco -> MIME image/jpeg no manifest e na rota pública
+        self._salvar_logo_em_disco('sol.jpg', 'JPEG')
+        self.assertTrue(condominio_logo_disponivel(self.cond))
+
+        resp_m_jpg = Client().get(url_manifest)
+        self.assertEqual(resp_m_jpg.status_code, 200)
+        icons_jpg = resp_m_jpg.json()['icons']
+        self.assertEqual(len(icons_jpg), 4)
+        self.assertEqual([i['purpose'] for i in icons_jpg], ['any', 'any', 'maskable', 'maskable'])
+        for icone in icons_jpg:
+            self.assertEqual(icone['src'], url_logo)
+            self.assertEqual(icone['type'], 'image/jpeg')
+
+        resp_logo_jpg = Client().get(url_logo)
+        self.assertEqual(resp_logo_jpg.status_code, 200)
+        self.assertEqual(resp_logo_jpg['Content-Type'], 'image/jpeg')
+        self.assertEqual(resp_logo_jpg['X-Content-Type-Options'], 'nosniff')
+        self.assertEqual(Client().post(url_logo).status_code, 405)
+
+        # 2) Logo PNG real em disco -> MIME image/png
+        self._salvar_logo_em_disco('sol.png', 'PNG')
+        resp_m_png = Client().get(url_manifest)
+        self.assertTrue(all(i['type'] == 'image/png' for i in resp_m_png.json()['icons']))
+        resp_logo_png = Client().get(url_logo)
+        self.assertEqual(resp_logo_png.status_code, 200)
+        self.assertEqual(resp_logo_png['Content-Type'], 'image/png')
+
+        # 3) Logo apontando para arquivo inexistente ou tentativa de traversal -> fallback seguro sem 404 no manifest
+        for caminho_invalido in ('condominios/logos/nao_existe.png', '../fora_da_raiz.png'):
+            self.cond.logo = caminho_invalido
+            self.cond.save(update_fields=['logo'])
+            self.assertFalse(condominio_logo_disponivel(self.cond))
+            self.assertEqual(Client().get(url_logo).status_code, 404)
+            resp_fb = Client().get(url_manifest)
+            self.assertEqual(resp_fb.status_code, 200)
+            self.assertEqual(resp_fb.json()['icons'][0]['src'], '/static/img/icon-192.png')
+
+    def test_base_morador_e_cadastro_white_label_com_e_sem_logo(self):
+        url_manifest = reverse('manifest_dinamico', kwargs={'codigo_convite': self.cond.codigo_convite})
+        url_logo = reverse('logo_publica_condominio', kwargs={'codigo_convite': self.cond.codigo_convite})
+        url_cadastro = reverse('cadastro_morador', kwargs={'codigo_convite': self.cond.codigo_convite})
+
+        # 1) Sem logo cadastrada -> manifest dinâmico + título do condomínio + fallback /static/img/icon-192.png
+        for url_morador in (reverse('morador_home'), reverse('editar_perfil_morador')):
+            resp = self.client_mor.get(url_morador)
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, f'<link rel="manifest" href="{url_manifest}">')
+            self.assertNotContains(resp, '/static/manifest.json')
+            self.assertNotContains(resp, '/pwa/manifest/sindico/')
+            self.assertContains(resp, '<meta name="theme-color" content="#3A89C9">')
+            self.assertContains(
+                resp, '<meta name="apple-mobile-web-app-title" content="Residencial Sol Nascente">'
+            )
+            self.assertContains(resp, '<link rel="apple-touch-icon" href="/static/img/icon-192.png">')
+
+        resp_cad_sem = Client().get(url_cadastro)
+        self.assertEqual(resp_cad_sem.status_code, 200)
+        self.assertContains(resp_cad_sem, '<meta name="theme-color" content="#3A89C9">')
+        self.assertContains(
+            resp_cad_sem, '<meta name="apple-mobile-web-app-title" content="Residencial Sol Nascente">'
+        )
+        self.assertContains(resp_cad_sem, '<link rel="apple-touch-icon" href="/static/img/icon-192.png">')
+
+        # 2) Com logo real em disco -> apple-touch-icon usa logo_publica_condominio
+        self._salvar_logo_em_disco('sol_apple.png', 'PNG')
+        for url_morador in (reverse('morador_home'), reverse('editar_perfil_morador')):
+            resp = self.client_mor.get(url_morador)
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, f'<link rel="apple-touch-icon" href="{url_logo}">')
+
+        resp_cad_com = Client().get(url_cadastro)
+        self.assertEqual(resp_cad_com.status_code, 200)
+        self.assertContains(resp_cad_com, f'<link rel="apple-touch-icon" href="{url_logo}">')
+
+        # 3) Logo registrada no banco mas ausente em disco -> fallback automático para /static/img/icon-192.png (sem 404)
+        self.cond.logo = 'condominios/logos/deletada.png'
+        self.cond.save(update_fields=['logo'])
+        resp_missing = self.client_mor.get(reverse('morador_home'))
+        self.assertEqual(resp_missing.status_code, 200)
+        self.assertContains(resp_missing, '<link rel="apple-touch-icon" href="/static/img/icon-192.png">')
+        self.assertNotContains(resp_missing, f'<link rel="apple-touch-icon" href="{url_logo}">')
