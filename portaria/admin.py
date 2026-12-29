@@ -22,13 +22,40 @@ from .models import (
 
 )
 
-from .forms import CustomUserChangeForm, CustomUserCreationForm
+from .forms import CustomUserChangeForm, CustomUserCreationForm, SindicoAdminForm
 
 from django.db import models as dj_models
 
 from .utils import resolver_condominio_ativo
 
+from .pwa_sindico import validar_logo_pwa_sindico
+
 from .validators import validar_upload_documento, validar_upload_imagem
+
+
+def _renderizar_preview_pwa_usuario(usuario):
+    if not usuario or not getattr(usuario, 'pk', None) or not getattr(usuario, 'pwa_token', None):
+        return format_html(
+            '<span style="color:#94a3b8;font-size:12px;">'
+            'Pré-visualização disponível após salvar (padrão automático: KS Gestão).'
+            '</span>'
+        )
+    branding = usuario.get_pwa_branding()
+    origem = 'Personalizado' if branding['has_custom_logo'] else 'Padrão (KS Gestão)'
+    return format_html(
+        '<div style="display:inline-flex;align-items:center;gap:12px;padding:8px 12px;'
+        'border-radius:12px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.06);">'
+        '<img src="{}" alt="Ícone PWA" width="48" height="48" '
+        'style="width:48px;height:48px;border-radius:12px;object-fit:cover;'
+        'box-shadow:0 2px 8px rgba(15,23,42,0.18);">'
+        '<div style="line-height:1.35;">'
+        '<div style="font-weight:600;font-size:13px;">{}</div>'
+        '<div style="font-size:11px;color:#64748b;">Ícone ativo: {}</div>'
+        '</div></div>',
+        branding['icon_180_url'],
+        branding['short_name'],
+        origem,
+    )
 
 
 def _aplicar_validador_upload_field(db_field, formfield):
@@ -247,6 +274,8 @@ class UserAdmin(BaseUserAdmin, ModelAdmin):
 
         ('Classificação', {'fields': ('tipo_usuario', 'condominios')}),
 
+        ('Personalização do PWA (Síndico)', {'fields': ('pwa_nome', 'pwa_logo', 'pwa_icon_preview')}),
+
         ('Informações Pessoais', {'fields': ('first_name', 'last_name', 'email')}),
 
         ('Permissões', {'fields': ('is_active', 'is_staff', 'is_superuser', 'groups', 'user_permissions')}),
@@ -273,7 +302,72 @@ class UserAdmin(BaseUserAdmin, ModelAdmin):
 
         }),
 
+        ('Personalização do PWA (Síndico)', {
+
+            'classes': ('wide',),
+
+            'fields': ('pwa_nome', 'pwa_logo'),
+
+        }),
+
     )
+
+    def pwa_icon_preview(self, obj):
+
+        return _renderizar_preview_pwa_usuario(obj)
+
+    pwa_icon_preview.short_description = 'Prévia do Ícone PWA'
+
+    def get_readonly_fields(self, request, obj=None):
+
+        readonly = list(super().get_readonly_fields(request, obj=obj))
+
+        if request.user.is_superuser and 'pwa_icon_preview' not in readonly:
+
+            readonly.append('pwa_icon_preview')
+
+        return tuple(readonly)
+
+    def get_fieldsets(self, request, obj=None):
+
+        fieldsets = super().get_fieldsets(request, obj=obj)
+
+        if request.user.is_superuser:
+
+            return fieldsets
+
+        return tuple(
+            (name, opts) for name, opts in fieldsets
+            if name != 'Personalização do PWA (Síndico)'
+        )
+
+    def get_form(self, request, obj=None, **kwargs):
+
+        if not request.user.is_superuser:
+
+            exclude = list(kwargs.get('exclude') or [])
+
+            for campo in ('pwa_nome', 'pwa_logo'):
+
+                if campo not in exclude:
+
+                    exclude.append(campo)
+
+            kwargs['exclude'] = exclude
+
+        return super().get_form(request, obj=obj, **kwargs)
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+
+        if db_field.name == 'pwa_logo' and formfield is not None:
+
+            if validar_logo_pwa_sindico not in formfield.validators:
+
+                formfield.validators.append(validar_logo_pwa_sindico)
+
+        return formfield
 
     def get_condominios_list(self, obj):
 
@@ -410,9 +504,71 @@ class CondominioAdmin(ModelAdmin):
 
 class SindicoAdmin(TenantAdminMixin, ModelAdmin):
 
+    form = SindicoAdminForm
+
     list_display = ('nome', 'usuario', 'telefone', 'get_condominios')
 
     search_fields = ('nome', 'usuario__username')
+
+    def pwa_icon_preview(self, obj):
+
+        usuario = getattr(obj, 'usuario', None) if obj and obj.pk else None
+
+        return _renderizar_preview_pwa_usuario(usuario)
+
+    pwa_icon_preview.short_description = 'Prévia do Ícone PWA'
+
+    def get_fieldsets(self, request, obj=None):
+
+        base = (
+            ('Dados do Síndico', {'fields': ('usuario', 'nome', 'telefone', 'condominio')}),
+        )
+
+        if request.user.is_superuser:
+
+            return base + (
+                ('Personalização do PWA (Síndico)', {'fields': ('pwa_nome', 'pwa_logo', 'pwa_icon_preview')}),
+            )
+
+        return base
+
+    def get_readonly_fields(self, request, obj=None):
+
+        readonly = list(super().get_readonly_fields(request, obj=obj))
+
+        if request.user.is_superuser and 'pwa_icon_preview' not in readonly:
+
+            readonly.append('pwa_icon_preview')
+
+        return tuple(readonly)
+
+    def get_form(self, request, obj=None, **kwargs):
+
+        form_cls = super().get_form(request, obj=obj, **kwargs)
+
+        if not request.user.is_superuser:
+
+            class SindicoRestrictedForm(form_cls):
+
+                def __init__(self, *args, **fkwargs):
+
+                    super().__init__(*args, **fkwargs)
+
+                    self.fields.pop('pwa_nome', None)
+
+                    self.fields.pop('pwa_logo', None)
+
+            return SindicoRestrictedForm
+
+        return form_cls
+
+    def save_model(self, request, obj, form, change):
+
+        super().save_model(request, obj, form, change)
+
+        if request.user.is_superuser and hasattr(form, 'save_pwa_branding'):
+
+            form.save_pwa_branding(obj)
 
     def get_condominios(self, obj):
 

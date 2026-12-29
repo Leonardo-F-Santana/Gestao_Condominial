@@ -385,6 +385,10 @@ urlpatterns += [
 
     path('condominio/<uuid:codigo_convite>/logo/', portaria_views.logo_publica_condominio, name='logo_publica_condominio'),
 
+    path('pwa/manifest/sindico/<uuid:token>.json', portaria_views.manifest_sindico, name='manifest_sindico'),
+
+    path('pwa/icone/sindico/<uuid:token>/<int:tamanho>.png', portaria_views.icone_pwa_sindico, name='icone_pwa_sindico'),
+
     re_path(r'^img/(?P<path>.*)$', static_serve, {'document_root': settings.BASE_DIR / 'img'}),
 
 ]

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'splash-rc-v8'; 
+const CACHE_NAME = 'splash-rc-v9'; 
 const ASSETS_TO_CACHE = [
     'https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css',
     'https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css',
@@ -35,7 +35,7 @@ self.addEventListener('activate', event => {
 
 
 self.addEventListener('fetch', event => {
-    const bypassRoutes = ['/login', '/logout', '/admin', '/password_reset', '/reset', '/api/', '/sindico/', '/morador/', '/portaria/'];
+    const bypassRoutes = ['/login', '/logout', '/admin', '/password_reset', '/reset', '/api/', '/sindico/', '/morador/', '/portaria/', '/pwa/manifest/', '/manifest/', 'manifest.json'];
     if (bypassRoutes.some(route => event.request.url.includes(route))) {
         event.respondWith(fetch(event.request)); 
         return;

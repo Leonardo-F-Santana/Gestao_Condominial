@@ -8,7 +8,11 @@ from django.contrib.auth import get_user_model
 
 User = get_user_model()
 
+from django.core.files.uploadedfile import UploadedFile
+
 from django.core.validators import RegexValidator
+
+from .pwa_sindico import validar_logo_pwa_sindico
 
 def validate_email_domain(email):
 
@@ -216,6 +220,14 @@ class CustomUserChangeForm(BaseUserChangeForm):
 
             )
 
+        if 'pwa_nome' in self.fields:
+
+            self.fields['pwa_nome'].widget.attrs.setdefault('placeholder', 'Ex.: Síndico Jonas')
+
+        if 'pwa_logo' in self.fields:
+
+            self.fields['pwa_logo'].widget.attrs.setdefault('accept', 'image/png,image/jpeg,image/webp')
+
     class Meta(BaseUserChangeForm.Meta):
 
         model = User
@@ -258,7 +270,23 @@ class CustomUserCreationForm(BaseUserCreationForm):
 
         model = User
 
-        fields = ('username', 'tipo_usuario', 'condominios')
+        fields = ('username', 'tipo_usuario', 'condominios', 'pwa_nome', 'pwa_logo')
+
+    def __init__(self, *args, **kwargs):
+
+        super().__init__(*args, **kwargs)
+
+        if 'pwa_nome' in self.fields:
+
+            self.fields['pwa_nome'].required = False
+
+            self.fields['pwa_nome'].widget.attrs.setdefault('placeholder', 'Ex.: Síndico Jonas')
+
+        if 'pwa_logo' in self.fields:
+
+            self.fields['pwa_logo'].required = False
+
+            self.fields['pwa_logo'].widget.attrs.setdefault('accept', 'image/png,image/jpeg,image/webp')
 
     def clean(self):
 
@@ -275,6 +303,70 @@ class CustomUserCreationForm(BaseUserCreationForm):
         return cleaned_data
 
 from .models import Morador, Sindico, Porteiro
+
+
+class SindicoAdminForm(forms.ModelForm):
+
+    pwa_nome = forms.CharField(
+        max_length=40,
+        required=False,
+        label="Nome personalizado do PWA",
+        help_text="Opcional. Recomendado até 15 caracteres — ex.: Síndico Jonas",
+        widget=forms.TextInput(attrs={'placeholder': 'Ex.: Síndico Jonas'}),
+    )
+
+    pwa_logo = forms.ImageField(
+        required=False,
+        label="Logotipo personalizado do PWA",
+        help_text="Opcional. PNG, JPG ou WebP (máx. 2 MB). Gera ícones 180x180, 192x192 e 512x512 automaticamente.",
+        validators=[validar_logo_pwa_sindico],
+        widget=forms.ClearableFileInput(attrs={'accept': 'image/png,image/jpeg,image/webp'}),
+    )
+
+    class Meta:
+        model = Sindico
+        fields = ['usuario', 'nome', 'telefone', 'condominio']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        usuario = getattr(self.instance, 'usuario', None) if self.instance and self.instance.pk else None
+        if usuario:
+            self.fields['pwa_nome'].initial = usuario.pwa_nome or ''
+            self.fields['pwa_logo'].initial = usuario.pwa_logo
+
+    def save_pwa_branding(self, sindico):
+        usuario = getattr(sindico, 'usuario', None)
+        if usuario is None:
+            return
+        if 'pwa_nome' not in self.cleaned_data and 'pwa_logo' not in self.cleaned_data:
+            return
+
+        atualizar_campos = []
+
+        if 'pwa_nome' in self.cleaned_data:
+            novo_nome = (self.cleaned_data.get('pwa_nome') or '').strip() or None
+            if novo_nome != usuario.pwa_nome:
+                usuario.pwa_nome = novo_nome
+                atualizar_campos.append('pwa_nome')
+
+        if 'pwa_logo' in self.cleaned_data:
+            pwa_logo = self.cleaned_data.get('pwa_logo')
+            if pwa_logo is False:
+                usuario.pwa_logo = None
+                atualizar_campos.append('pwa_logo')
+            elif isinstance(pwa_logo, UploadedFile):
+                usuario.pwa_logo = pwa_logo
+                atualizar_campos.append('pwa_logo')
+            # Se pwa_logo for None ou FieldFile inalterado, mantém o valor atual
+
+        if atualizar_campos:
+            usuario.save(update_fields=atualizar_campos)
+
+    def save(self, commit=True):
+        sindico = super().save(commit=commit)
+        if commit:
+            self.save_pwa_branding(sindico)
+        return sindico
 
 class MoradorPerfilForm(forms.ModelForm):
 

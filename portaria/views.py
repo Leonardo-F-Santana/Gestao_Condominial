@@ -2864,3 +2864,115 @@ def manifest_dinamico(request, codigo_convite):
     response = JsonResponse(manifest_data)
     response["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
+
+
+# ----------------------------------------------------
+# PWA DEDICADO DO SÍNDICO (MANIFEST + ÍCONES POR UUID)
+# ----------------------------------------------------
+def manifest_sindico(request, token):
+    """
+    Entrega o Web App Manifest exclusivo de um síndico via token UUID opaco,
+    sem exigir autenticação (evita redirect 302 em checagens de fundo do PWA)
+    e expondo apenas metadados públicos de aparência do aplicativo.
+    """
+    from django.contrib.auth import get_user_model
+    from .pwa_sindico import usuario_eh_sindico_pwa
+
+    UserModel = get_user_model()
+    usuario = get_object_or_404(UserModel, pwa_token=token, is_active=True)
+    if not usuario_eh_sindico_pwa(usuario):
+        raise Http404("Manifest não encontrado.")
+
+    branding = usuario.get_pwa_branding()
+    manifest_data = {
+        "id": "/sindico/",
+        "name": branding["name"],
+        "short_name": branding["short_name"],
+        "start_url": "/sindico/",
+        "scope": "/",
+        "display": "standalone",
+        "orientation": "portrait",
+        "theme_color": branding["theme_color"],
+        "background_color": branding["background_color"],
+        "icons": [
+            {
+                "src": branding["icon_192_url"],
+                "sizes": "192x192",
+                "type": "image/png",
+                "purpose": "any",
+            },
+            {
+                "src": branding["icon_512_url"],
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any",
+            },
+            {
+                "src": branding["icon_512_url"],
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "maskable",
+            },
+        ],
+    }
+
+    response = JsonResponse(
+        manifest_data,
+        content_type="application/manifest+json; charset=utf-8",
+    )
+    response["Cache-Control"] = "no-cache"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+def icone_pwa_sindico(request, token, tamanho):
+    """
+    Entrega o ícone PNG pré-gerado (180, 192 ou 512) do PWA do síndico via UUID opaco,
+    com fallback automático para o ícone padrão estático caso o arquivo personalizado
+    não exista em disco, lendo bytes dentro de context manager para evitar file-lock.
+    """
+    from django.contrib.auth import get_user_model
+    from .pwa_sindico import (
+        PWA_SINDICO_DEFAULT_STATIC_PATHS,
+        PWA_SINDICO_SIZES,
+        caminho_relativo_icone_pwa,
+        usuario_eh_sindico_pwa,
+    )
+
+    if tamanho not in PWA_SINDICO_SIZES:
+        raise Http404("Tamanho de ícone inválido.")
+
+    UserModel = get_user_model()
+    usuario = get_object_or_404(UserModel, pwa_token=token, is_active=True)
+    if not usuario_eh_sindico_pwa(usuario):
+        raise Http404("Ícone não encontrado.")
+
+    full_path = None
+    if usuario.pwa_logo and usuario.pwa_logo.name:
+        media_root = os.path.abspath(str(settings.MEDIA_ROOT))
+        rel_path = caminho_relativo_icone_pwa(usuario.pwa_token, tamanho)
+        try:
+            candidato = safe_join(media_root, rel_path)
+        except (SuspiciousFileOperation, ValueError):
+            candidato = None
+        if candidato and os.path.isfile(candidato):
+            full_path = candidato
+
+    if not full_path:
+        static_dir = os.path.abspath(os.path.join(str(settings.BASE_DIR), "static"))
+        static_rel = PWA_SINDICO_DEFAULT_STATIC_PATHS[tamanho]
+        try:
+            candidato_static = safe_join(static_dir, static_rel)
+        except (SuspiciousFileOperation, ValueError):
+            raise Http404("Ícone não encontrado.")
+        if not os.path.isfile(candidato_static):
+            raise Http404("Ícone não encontrado.")
+        full_path = candidato_static
+
+    with open(full_path, "rb") as arquivo_png:
+        conteudo_png = arquivo_png.read()
+
+    response = HttpResponse(conteudo_png, content_type="image/png")
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Cache-Control"] = "public, max-age=86400"
+    return response

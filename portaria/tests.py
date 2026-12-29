@@ -1099,3 +1099,444 @@ class AssembleiaMoradorExperienciaTests(TestCase):
         self.assertEqual(resp_depois.context['votacoes_pendentes_count'], 2)
         self.assertEqual(len(resp_depois.context['pautas_pendentes']), 2)
         self.assertEqual(resp_depois.context['contadores_status']['votadas'], 2)
+
+
+class PwaSindicoPersonalizacaoTests(TestCase):
+    def setUp(self):
+        import tempfile
+        from django.test import override_settings
+
+        self._temp_media = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp_media.cleanup)
+        self._media_override = override_settings(MEDIA_ROOT=self._temp_media.name)
+        self._media_override.enable()
+        self.addCleanup(self._media_override.disable)
+
+        self.cond_a = Condominio.objects.create(nome='Residencial Alfa')
+        self.cond_b = Condominio.objects.create(nome='Residencial Beta')
+
+        self.user_sindico = User.objects.create_user(
+            username='sindico_pwa',
+            password='Password@123',
+            email='sindico.pwa@example.com',
+            tipo_usuario='sindico',
+        )
+        self.user_sindico.condominios.add(self.cond_a, self.cond_b)
+        self.sindico = Sindico.objects.create(
+            usuario=self.user_sindico,
+            condominio=self.cond_a,
+            nome='Jonas Síndico',
+        )
+
+        self.user_morador = User.objects.create_user(
+            username='morador_pwa',
+            password='Password@123',
+            tipo_usuario='morador',
+        )
+        self.user_morador.condominios.add(self.cond_a)
+        Morador.objects.create(
+            usuario=self.user_morador,
+            condominio=self.cond_a,
+            nome='Maria Moradora',
+            bloco='A',
+            apartamento='101',
+            status_aprovacao='APROVADO',
+        )
+
+        self.user_porteiro = User.objects.create_user(
+            username='porteiro_pwa',
+            password='Password@123',
+            tipo_usuario='porteiro',
+        )
+        self.user_porteiro.condominios.add(self.cond_a)
+
+        self.user_admin = User.objects.create_user(
+            username='admin_saas_pwa',
+            password='Password@123',
+            tipo_usuario='admin',
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client_anon = Client()
+
+    def _criar_imagem_upload(self, formato='PNG', nome='logo.png', cor=(30, 64, 175, 255), tamanho=(240, 120)):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        buf = io.BytesIO()
+        modo = 'RGBA' if formato == 'PNG' else 'RGB'
+        cor_uso = cor if modo == 'RGBA' else cor[:3]
+        img = Image.new(modo, tamanho, cor_uso)
+        img.save(buf, format=formato)
+        content_types = {'PNG': 'image/png', 'JPEG': 'image/jpeg', 'WEBP': 'image/webp'}
+        return SimpleUploadedFile(nome, buf.getvalue(), content_type=content_types[formato])
+
+    def test_fallback_padrao_sem_personalizacao_e_manifest_publico(self):
+        import os
+        from PIL import Image
+        from django.conf import settings
+        from .pwa_sindico import PWA_SINDICO_DEFAULT_STATIC_PATHS, PWA_SINDICO_SIZES
+
+        # 3 ícones estáticos existem com dimensões exatas e modo RGB opaco
+        for size in PWA_SINDICO_SIZES:
+            caminho_estatico = os.path.join(str(settings.BASE_DIR), 'static', PWA_SINDICO_DEFAULT_STATIC_PATHS[size])
+            self.assertTrue(os.path.isfile(caminho_estatico))
+            with Image.open(caminho_estatico) as img:
+                self.assertEqual(img.size, (size, size))
+                self.assertEqual(img.mode, 'RGB')
+
+        branding = self.user_sindico.get_pwa_branding()
+        self.assertEqual(branding['short_name'], 'KS Gestão')
+        self.assertEqual(branding['name'], 'KS Gestão — Painel do Síndico')
+        self.assertFalse(branding['has_custom_logo'])
+        self.assertIn('sindico-default-180.png', branding['icon_180_url'])
+        self.assertIn('sindico-default-192.png', branding['icon_192_url'])
+        self.assertIn('sindico-default-512.png', branding['icon_512_url'])
+
+        # Manifest acessível sem login (200, sem redirect 302)
+        url_manifest = reverse('manifest_sindico', kwargs={'token': self.user_sindico.pwa_token})
+        resp = self.client_anon.get(url_manifest)
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp['Content-Type'].startswith('application/manifest+json'))
+        self.assertEqual(resp['Cache-Control'], 'no-cache')
+        self.assertEqual(resp['X-Content-Type-Options'], 'nosniff')
+
+        payload = resp.json()
+        self.assertEqual(payload['id'], '/sindico/')
+        self.assertEqual(payload['start_url'], '/sindico/')
+        self.assertEqual(payload['scope'], '/')
+        self.assertEqual(payload['display'], 'standalone')
+        self.assertEqual(payload['theme_color'], '#343C49')
+        self.assertEqual(payload['background_color'], '#434C5B')
+        self.assertEqual(payload['short_name'], 'KS Gestão')
+        self.assertEqual(payload['name'], 'KS Gestão — Painel do Síndico')
+        # Zero vazamento de PII ou dados de condomínios
+        raw_text = resp.content.decode('utf-8')
+        self.assertNotIn('sindico_pwa', raw_text)
+        self.assertNotIn('sindico.pwa@example.com', raw_text)
+        self.assertNotIn('Residencial Alfa', raw_text)
+
+        # Rota de ícone responde 200 (fallback estático) nos tamanhos permitidos e 404 para tamanho inválido
+        for size in (180, 192, 512):
+            resp_ico = self.client_anon.get(
+                reverse('icone_pwa_sindico', kwargs={'token': self.user_sindico.pwa_token, 'tamanho': size})
+            )
+            self.assertEqual(resp_ico.status_code, 200)
+            self.assertEqual(resp_ico['Content-Type'], 'image/png')
+            self.assertEqual(resp_ico['X-Content-Type-Options'], 'nosniff')
+
+        resp_inv = self.client_anon.get(
+            reverse('icone_pwa_sindico', kwargs={'token': self.user_sindico.pwa_token, 'tamanho': 256})
+        )
+        self.assertEqual(resp_inv.status_code, 404)
+
+    def test_personalizacao_nome_logo_gera_pngs_limpa_antigos_e_zero_overhead_login(self):
+        import io
+        import os
+        from unittest.mock import patch
+        from PIL import Image
+        from django.utils import timezone
+        from .pwa_sindico import PWA_SINDICO_ICON_BG_RGB, caminho_relativo_icone_pwa
+
+        token = self.user_sindico.pwa_token
+        self.user_sindico.pwa_nome = 'Síndico Jonas'
+        self.user_sindico.pwa_logo = self._criar_imagem_upload(formato='PNG', nome='jonas.png')
+        self.user_sindico.save()
+
+        self.user_sindico.refresh_from_db()
+        original_antigo = self.user_sindico.pwa_logo.name
+        self.assertTrue(bool(original_antigo))
+        self.assertTrue(self.user_sindico.pwa_logo.storage.exists(original_antigo))
+
+        # 3 PNGs quadrados gerados com fundo opaco #F8FAFC e margem segura
+        for size in (180, 192, 512):
+            rel_icon = caminho_relativo_icone_pwa(token, size)
+            abs_icon = os.path.join(self._temp_media.name, rel_icon)
+            self.assertTrue(os.path.isfile(abs_icon))
+            with Image.open(abs_icon) as img:
+                self.assertEqual(img.size, (size, size))
+                self.assertEqual(img.mode, 'RGB')
+                self.assertEqual(img.getpixel((0, 0)), PWA_SINDICO_ICON_BG_RGB)
+
+            # Entrega pública via UUID sem login
+            resp_ico = self.client_anon.get(
+                reverse('icone_pwa_sindico', kwargs={'token': token, 'tamanho': size})
+            )
+            self.assertEqual(resp_ico.status_code, 200)
+            self.assertEqual(resp_ico['Content-Type'], 'image/png')
+            with Image.open(io.BytesIO(resp_ico.content)) as img_resp:
+                self.assertEqual(img_resp.size, (size, size))
+
+        # Manifest reflete nome e ícones versionados
+        url_manifest = reverse('manifest_sindico', kwargs={'token': token})
+        resp_m1 = self.client_anon.get(url_manifest)
+        self.assertEqual(resp_m1.status_code, 200)
+        data_m1 = resp_m1.json()
+        self.assertEqual(data_m1['short_name'], 'Síndico Jonas')
+        self.assertEqual(data_m1['name'], 'Síndico Jonas — Painel do Síndico')
+        self.assertIn(f'/pwa/icone/sindico/{token}/192.png?v=', data_m1['icons'][0]['src'])
+        versao_1 = self.user_sindico.pwa_updated_at
+
+        # Login (update_fields=['last_login']) não dispara processamento nem altera pwa_updated_at
+        with patch('portaria.models.gerar_icones_pwa_sindico') as mock_gen:
+            self.user_sindico.last_login = timezone.now()
+            self.user_sindico.save(update_fields=['last_login'])
+            mock_gen.assert_not_called()
+        self.user_sindico.refresh_from_db()
+        self.assertEqual(self.user_sindico.pwa_updated_at, versao_1)
+
+        # Fallback automático na view icone_pwa_sindico caso arquivo pré-gerado suma do disco
+        os.remove(os.path.join(self._temp_media.name, caminho_relativo_icone_pwa(token, 192)))
+        resp_fallback = self.client_anon.get(
+            reverse('icone_pwa_sindico', kwargs={'token': token, 'tamanho': 192})
+        )
+        self.assertEqual(resp_fallback.status_code, 200)
+        self.assertEqual(resp_fallback['Content-Type'], 'image/png')
+
+        # Trocar logo por JPEG: gera novos PNGs e remove original anterior
+        self.user_sindico.pwa_logo = self._criar_imagem_upload(
+            formato='JPEG', nome='nova_logo.jpg', cor=(220, 38, 38)
+        )
+        self.user_sindico.save()
+        self.user_sindico.refresh_from_db()
+        novo_original = self.user_sindico.pwa_logo.name
+        self.assertNotEqual(novo_original, original_antigo)
+        self.assertFalse(self.user_sindico.pwa_logo.storage.exists(original_antigo))
+        self.assertTrue(self.user_sindico.pwa_logo.storage.exists(novo_original))
+        self.assertTrue(
+            os.path.isfile(os.path.join(self._temp_media.name, caminho_relativo_icone_pwa(token, 192)))
+        )
+
+        # Remover logo: apaga original + 3 PNGs gerados e volta ao fallback
+        self.user_sindico.pwa_logo = None
+        self.user_sindico.save()
+        self.user_sindico.refresh_from_db()
+        self.assertFalse(self.user_sindico.pwa_logo.storage.exists(novo_original))
+        for size in (180, 192, 512):
+            self.assertFalse(
+                os.path.isfile(os.path.join(self._temp_media.name, caminho_relativo_icone_pwa(token, size)))
+            )
+        branding_final = self.user_sindico.get_pwa_branding()
+        self.assertFalse(branding_final['has_custom_logo'])
+        self.assertIn('sindico-default-192.png', branding_final['icon_192_url'])
+
+    def test_bloqueio_svg_arquivo_invalido_e_acima_2mb(self):
+        from django.core.exceptions import ValidationError
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from .pwa_sindico import validar_logo_pwa_sindico
+
+        # 1) SVG malicioso bloqueado
+        svg = SimpleUploadedFile(
+            'malicioso.svg',
+            b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+            content_type='image/svg+xml',
+        )
+        with self.assertRaises(ValidationError):
+            validar_logo_pwa_sindico(svg)
+
+        # 2) Extensão dupla maliciosa bloqueada
+        dupla = SimpleUploadedFile('evil.svg.png', b'\x89PNG\r\n\x1a\nfalso', content_type='image/png')
+        with self.assertRaises(ValidationError):
+            validar_logo_pwa_sindico(dupla)
+
+        # 3) Falso PNG (conteúdo inválido) bloqueado
+        falso_png = SimpleUploadedFile('falso.png', b'<html>alert(1)</html>', content_type='image/png')
+        with self.assertRaises(ValidationError):
+            validar_logo_pwa_sindico(falso_png)
+
+        # 4) Acima de 2 MB bloqueado
+        grande = SimpleUploadedFile(
+            'grande.png',
+            b'\x89PNG\r\n\x1a\n' + (b'\x00' * (2 * 1024 * 1024 + 100)),
+            content_type='image/png',
+        )
+        with self.assertRaises(ValidationError):
+            validar_logo_pwa_sindico(grande)
+
+        # 5) WebP válido aceito
+        webp_valido = self._criar_imagem_upload(formato='WEBP', nome='ok.webp')
+        self.assertEqual(validar_logo_pwa_sindico(webp_valido), webp_valido)
+
+    def test_manifest_e_icone_404_para_uuid_inexistente_inativo_e_nao_sindico(self):
+        import uuid
+
+        uuid_inexistente = uuid.uuid4()
+        self.assertEqual(
+            self.client_anon.get(reverse('manifest_sindico', kwargs={'token': uuid_inexistente})).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client_anon.get(
+                reverse('icone_pwa_sindico', kwargs={'token': uuid_inexistente, 'tamanho': 192})
+            ).status_code,
+            404,
+        )
+
+        # Morador e Porteiro não expõem manifest de síndico
+        for usuario_nao_sindico in (self.user_morador, self.user_porteiro):
+            self.assertEqual(
+                self.client_anon.get(
+                    reverse('manifest_sindico', kwargs={'token': usuario_nao_sindico.pwa_token})
+                ).status_code,
+                404,
+            )
+            self.assertEqual(
+                self.client_anon.get(
+                    reverse('icone_pwa_sindico', kwargs={'token': usuario_nao_sindico.pwa_token, 'tamanho': 192})
+                ).status_code,
+                404,
+            )
+
+        # Síndico inativo retorna 404 (sem redirect 302)
+        self.user_sindico.is_active = False
+        self.user_sindico.save(update_fields=['is_active'])
+        self.assertEqual(
+            self.client_anon.get(
+                reverse('manifest_sindico', kwargs={'token': self.user_sindico.pwa_token})
+            ).status_code,
+            404,
+        )
+
+    def test_atualizacao_posterior_sindico_admin_form_mesma_url_e_multicondominio(self):
+        from .forms import SindicoAdminForm
+
+        client_sind = Client()
+        client_sind.force_login(self.user_sindico)
+
+        url_manifest_esperada = reverse('manifest_sindico', kwargs={'token': self.user_sindico.pwa_token})
+
+        # Dia 1 (fallback) no painel do síndico — Condomínio A
+        resp_a = client_sind.get(reverse('sindico_painel'))
+        self.assertEqual(resp_a.status_code, 200)
+        self.assertContains(resp_a, f'<link rel="manifest" href="{url_manifest_esperada}">')
+        self.assertContains(resp_a, '<meta name="apple-mobile-web-app-title" content="KS Gestão">')
+        self.assertContains(resp_a, 'sindico-default-180.png')
+
+        # Alterna para Condomínio B -> URL do manifest permanece 100% fixa
+        client_sind.get(reverse('trocar_condominio', kwargs={'condominio_id': self.cond_b.id}))
+        resp_b = client_sind.get(reverse('sindico_painel'))
+        self.assertEqual(resp_b.status_code, 200)
+        self.assertContains(resp_b, f'<link rel="manifest" href="{url_manifest_esperada}">')
+
+        # Admin SaaS personaliza depois via SindicoAdminForm (estado 1: novo upload)
+        form_upload = SindicoAdminForm(
+            data={
+                'usuario': self.user_sindico.id,
+                'nome': self.sindico.nome,
+                'telefone': '11999990000',
+                'condominio': self.cond_a.id,
+                'pwa_nome': 'Gestão Jonas',
+            },
+            files={'pwa_logo': self._criar_imagem_upload(formato='PNG', nome='jonas_admin.png')},
+            instance=self.sindico,
+        )
+        self.assertTrue(form_upload.is_valid(), form_upload.errors)
+        form_upload.save(commit=True)
+
+        self.user_sindico.refresh_from_db()
+        logo_apos_upload = self.user_sindico.pwa_logo.name
+        self.assertEqual(self.user_sindico.pwa_nome, 'Gestão Jonas')
+        self.assertTrue(bool(logo_apos_upload))
+
+        # Mesma URL do manifest, conteúdo atualizado
+        resp_m = self.client_anon.get(url_manifest_esperada)
+        self.assertEqual(resp_m.status_code, 200)
+        self.assertEqual(resp_m.json()['short_name'], 'Gestão Jonas')
+        self.assertIn('/pwa/icone/sindico/', resp_m.json()['icons'][0]['src'])
+
+        # Painel HTML do síndico reflete novo título e ícone 180 personalizado
+        resp_pos = client_sind.get(reverse('sindico_painel'))
+        self.assertContains(resp_pos, '<meta name="apple-mobile-web-app-title" content="Gestão Jonas">')
+        self.assertContains(resp_pos, f'/pwa/icone/sindico/{self.user_sindico.pwa_token}/180.png?v=')
+
+        # SindicoAdminForm (estado 2: edição de telefone sem reenviar logo -> mantém logo intacta)
+        self.sindico.refresh_from_db()
+        form_manter = SindicoAdminForm(
+            data={
+                'usuario': self.user_sindico.id,
+                'nome': self.sindico.nome,
+                'telefone': '11988887777',
+                'condominio': self.cond_a.id,
+                'pwa_nome': 'Gestão Jonas',
+            },
+            instance=self.sindico,
+        )
+        self.assertTrue(form_manter.is_valid(), form_manter.errors)
+        form_manter.save(commit=True)
+        self.user_sindico.refresh_from_db()
+        self.assertEqual(self.user_sindico.pwa_logo.name, logo_apos_upload)
+
+        # SindicoAdminForm (estado 3: checkbox "Limpar" marcado -> remove logo e volta ao fallback)
+        self.sindico.refresh_from_db()
+        form_limpar = SindicoAdminForm(
+            data={
+                'usuario': self.user_sindico.id,
+                'nome': self.sindico.nome,
+                'telefone': '11988887777',
+                'condominio': self.cond_a.id,
+                'pwa_nome': 'Gestão Jonas',
+                'pwa_logo-clear': 'on',
+            },
+            instance=self.sindico,
+        )
+        self.assertTrue(form_limpar.is_valid(), form_limpar.errors)
+        form_limpar.save(commit=True)
+        self.user_sindico.refresh_from_db()
+        self.assertFalse(bool(self.user_sindico.pwa_logo.name))
+        self.assertFalse(self.user_sindico.get_pwa_branding()['has_custom_logo'])
+
+    def test_isolamento_manifest_morador_e_restricao_admin_nao_superuser(self):
+        from django.contrib.admin.sites import site
+        from django.test import RequestFactory
+
+        # Personaliza síndico e garante zero impacto no manifest do condomínio/morador
+        self.user_sindico.pwa_nome = 'App Exclusivo Síndico'
+        self.user_sindico.save()
+
+        resp_condo_manifest = self.client_anon.get(
+            reverse('manifest_dinamico', kwargs={'codigo_convite': self.cond_a.codigo_convite})
+        )
+        self.assertEqual(resp_condo_manifest.status_code, 200)
+        self.assertEqual(resp_condo_manifest.json()['name'], 'Residencial Alfa')
+        self.assertNotIn('App Exclusivo Síndico', resp_condo_manifest.content.decode('utf-8'))
+
+        # Portal do morador continua apontando para o manifest próprio e não o do síndico
+        client_mor = Client()
+        client_mor.force_login(self.user_morador)
+        resp_mor = client_mor.get(reverse('morador_home'))
+        self.assertEqual(resp_mor.status_code, 200)
+        self.assertContains(resp_mor, '<link rel="manifest" href="/static/manifest.json">')
+        self.assertNotContains(resp_mor, '/pwa/manifest/sindico/')
+
+        # No Admin, apenas superusuário (Admin SaaS) acessa campos de personalização do PWA
+        rf = RequestFactory()
+        req_super = rf.get('/admin/')
+        req_super.user = self.user_admin
+
+        staff_nao_super = User.objects.create_user(
+            username='staff_comum_pwa',
+            password='Password@123',
+            tipo_usuario='sindico',
+            is_staff=True,
+            is_superuser=False,
+        )
+        req_nao_super = rf.get('/admin/')
+        req_nao_super.user = staff_nao_super
+
+        user_admin = site._registry[User]
+        sindico_admin = site._registry[Sindico]
+
+        form_user_super = user_admin.get_form(req_super, obj=self.user_sindico)
+        form_user_nao_super = user_admin.get_form(req_nao_super, obj=self.user_sindico)
+        self.assertIn('pwa_nome', form_user_super.base_fields)
+        self.assertIn('pwa_logo', form_user_super.base_fields)
+        self.assertNotIn('pwa_nome', form_user_nao_super.base_fields)
+        self.assertNotIn('pwa_logo', form_user_nao_super.base_fields)
+
+        form_sind_super = sindico_admin.get_form(req_super, obj=self.sindico)()
+        form_sind_nao_super = sindico_admin.get_form(req_nao_super, obj=self.sindico)()
+        self.assertIn('pwa_nome', form_sind_super.fields)
+        self.assertIn('pwa_logo', form_sind_super.fields)
+        self.assertNotIn('pwa_nome', form_sind_nao_super.fields)
+        self.assertNotIn('pwa_logo', form_sind_nao_super.fields)

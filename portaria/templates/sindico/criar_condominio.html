@@ -6,7 +6,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Novo Condomínio — Portal do Síndico</title>
     <link rel="icon" href="/img/logo.ico" type="image/x-icon">
+    {% if request.user.is_authenticated %}{% with pwa=request.user.get_pwa_branding %}
+    <link rel="manifest" href="{{ pwa.manifest_url }}">
+    <meta name="theme-color" content="{{ pwa.theme_color }}">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="{{ pwa.apple_title }}">
+    <link rel="apple-touch-icon" sizes="180x180" href="{{ pwa.icon_180_url }}">
+    {% endwith %}{% else %}
     <meta name="theme-color" content="#343C49">
+    {% endif %}
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">

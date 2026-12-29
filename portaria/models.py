@@ -8,11 +8,20 @@ from django.utils import timezone
 
 from django.core.validators import MinValueValidator
 
-from django.db.models.signals import post_save
+from django.db.models.signals import post_delete, post_save
 
 from django.dispatch import receiver
 
 import uuid
+
+from .pwa_sindico import (
+    construir_branding_pwa_sindico,
+    gerar_icones_pwa_sindico,
+    remover_arquivo_storage_seguro,
+    remover_arquivos_pwa_sindico,
+    upload_pwa_logo_sindico,
+    validar_logo_pwa_sindico,
+)
 
 class Condominio(models.Model):
 
@@ -63,11 +72,97 @@ class CustomUser(AbstractUser):
 
     receber_push = models.BooleanField(default=False, verbose_name="Permitir Push")
 
+    pwa_nome = models.CharField(
+        max_length=40,
+        blank=True,
+        null=True,
+        verbose_name="Nome personalizado do PWA",
+        help_text="Opcional. Recomendado até 15 caracteres — ex.: Síndico Jonas",
+    )
+
+    pwa_logo = models.ImageField(
+        upload_to=upload_pwa_logo_sindico,
+        blank=True,
+        null=True,
+        validators=[validar_logo_pwa_sindico],
+        verbose_name="Logotipo personalizado do PWA",
+        help_text="Opcional. PNG, JPG ou WebP (máx. 2 MB). Gera ícones 180x180, 192x192 e 512x512 automaticamente.",
+    )
+
+    pwa_token = models.UUIDField(
+        default=uuid.uuid4,
+        unique=True,
+        editable=False,
+        verbose_name="Token PWA",
+    )
+
+    pwa_updated_at = models.DateTimeField(
+        default=timezone.now,
+        editable=False,
+        verbose_name="Última atualização do PWA",
+    )
+
     def save(self, *args, **kwargs):
         if self.tipo_usuario == 'admin':
             self.is_staff = True
             self.is_superuser = True
+
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            update_fields_set = set(update_fields)
+            if 'pwa_nome' not in update_fields_set and 'pwa_logo' not in update_fields_set:
+                super().save(*args, **kwargs)
+                return
+        else:
+            update_fields_set = None
+
+        if isinstance(self.pwa_nome, str):
+            self.pwa_nome = self.pwa_nome.strip() or None
+
+        old_pwa_nome = None
+        old_pwa_logo_name = None
+        is_creating = self.pk is None
+        if not is_creating:
+            prev = (
+                CustomUser.objects.filter(pk=self.pk)
+                .values('pwa_nome', 'pwa_logo')
+                .first()
+            )
+            if prev is not None:
+                old_pwa_nome = prev['pwa_nome']
+                old_pwa_logo_name = prev['pwa_logo'] or None
+            else:
+                is_creating = True
+
+        logo_field = self.pwa_logo
+        has_new_upload = bool(logo_field and not getattr(logo_field, '_committed', True))
+        current_logo_name = (logo_field.name or None) if logo_field else None
+        logo_cleared = bool(old_pwa_logo_name and not current_logo_name)
+        logo_changed = has_new_upload or logo_cleared or (current_logo_name != old_pwa_logo_name)
+        nome_changed = (
+            (not is_creating and self.pwa_nome != old_pwa_nome)
+            or (is_creating and bool(self.pwa_nome))
+        )
+
+        if nome_changed or logo_changed:
+            self.pwa_updated_at = timezone.now()
+            if update_fields_set is not None and 'pwa_updated_at' not in update_fields_set:
+                kwargs['update_fields'] = list(update_fields_set | {'pwa_updated_at'})
+
+        storage = self.pwa_logo.storage
         super().save(*args, **kwargs)
+
+        new_logo_name = (self.pwa_logo.name or None) if self.pwa_logo else None
+
+        if logo_cleared:
+            remover_arquivos_pwa_sindico(storage, self.pwa_token, old_logo_name=old_pwa_logo_name)
+        elif has_new_upload or (logo_changed and new_logo_name):
+            gerar_icones_pwa_sindico(self)
+            if old_pwa_logo_name and old_pwa_logo_name != new_logo_name:
+                remover_arquivo_storage_seguro(storage, old_pwa_logo_name)
+
+    def get_pwa_branding(self):
+        return construir_branding_pwa_sindico(self)
 
     @property
 
@@ -94,6 +189,14 @@ class CustomUser(AbstractUser):
             return f"{self.username} - {condominio_ativo.nome}"
 
         return self.username
+
+
+@receiver(post_delete, sender=CustomUser)
+def limpar_arquivos_pwa_ao_excluir_usuario(sender, instance, **kwargs):
+    logo_name = (instance.pwa_logo.name or None) if instance.pwa_logo else None
+    if logo_name or instance.pwa_token:
+        remover_arquivos_pwa_sindico(instance.pwa_logo.storage, instance.pwa_token, old_logo_name=logo_name)
+
 
 class Sindico(models.Model):
 
