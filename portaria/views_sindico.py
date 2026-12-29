@@ -24,7 +24,12 @@ from .models import Condominio, Sindico, Porteiro, Morador, Visitante, Encomenda
 
 from django.core.exceptions import ValidationError
 
-from .utils import disparar_push_em_lote, disparar_push_individual, resolver_condominio_ativo
+from .utils import (
+    disparar_push_em_lote,
+    disparar_push_individual,
+    obter_icone_push_condominio,
+    resolver_condominio_ativo,
+)
 
 from .validators import validar_upload_documento, validar_upload_imagem, validar_upload_planilha
 
@@ -1918,6 +1923,46 @@ def mensagens_sindico(request):
 
             )
 
+            if destinatario.is_active and destinatario.pk != request.user.pk:
+
+                tipo_dest = getattr(destinatario, 'tipo_usuario', '')
+
+                if tipo_dest == 'porteiro':
+
+                    link_msg = '/mensagens/'
+
+                    tag_msg = f'msg-portaria-u{request.user.id}'
+
+                elif tipo_dest == 'zelador':
+
+                    link_msg = '/zelador/'
+
+                    tag_msg = f'msg-zelador-u{request.user.id}'
+
+                else:
+
+                    link_msg = '/morador/mensagens/'
+
+                    tag_msg = f'msg-morador-u{request.user.id}'
+
+                disparar_push_individual(
+
+                    destinatario,
+
+                    titulo='Nova Mensagem da Administração',
+
+                    mensagem=conteudo[:100],
+
+                    link=link_msg,
+
+                    condominio=condominio,
+
+                    icon=obter_icone_push_condominio(condominio),
+
+                    tag=tag_msg,
+
+                )
+
             messages.success(request, 'Mensagem enviada com sucesso!')
 
             return redirect('sindico_mensagens')
@@ -2090,7 +2135,13 @@ def alterar_status_ocorrencia(request, ocorrencia_id):
 
         resposta_sindico = request.POST.get('resposta_sindico', '').strip()
 
-        ocorrencia = get_object_or_404(Ocorrencia, id=ocorrencia_id, condominio=get_condominio_ativo(request))
+        condominio = get_condominio_ativo(request)
+
+        if not condominio:
+
+            return redirect('sindico_home')
+
+        ocorrencia = get_object_or_404(Ocorrencia, id=ocorrencia_id, condominio=condominio)
 
         if novo_status in dict(Ocorrencia.STATUS_CHOICES).keys():
 
@@ -2127,6 +2178,38 @@ def alterar_status_ocorrencia(request, ocorrencia_id):
                     mensagem=f'Sua ocorrência registrada em {ocorrencia.data_registro.strftime("%d/%m")} foi marcada como RESOLVIDA.',
 
                     link='/morador/ocorrencias/'
+
+                )
+
+            if ocorrencia.autor and ocorrencia.autor.usuario:
+
+                if resposta_sindico:
+
+                    titulo_oc = 'Resposta na sua Ocorrência'
+
+                    msg_oc = f'O síndico respondeu sua ocorrência ({ocorrencia.get_status_display()}): {resposta_sindico[:80]}'
+
+                else:
+
+                    titulo_oc = 'Atualização da sua Ocorrência'
+
+                    msg_oc = f'Status da ocorrência de {ocorrencia.data_registro.strftime("%d/%m")} atualizado para {ocorrencia.get_status_display()}.'
+
+                disparar_push_individual(
+
+                    ocorrencia.autor.usuario,
+
+                    titulo=titulo_oc,
+
+                    mensagem=msg_oc,
+
+                    link='/morador/ocorrencias/',
+
+                    condominio=condominio,
+
+                    icon=obter_icone_push_condominio(condominio),
+
+                    tag=f'ocorrencia-{ocorrencia.id}',
 
                 )
 

@@ -990,20 +990,46 @@ def notificar_zelador_nova_os(sender, instance, created, **kwargs):
 
 @receiver(post_save, sender=DocumentoCondominio)
 def notificar_moradores_novo_documento(sender, instance, created, **kwargs):
-    if created and instance.condominio:
-        moradores = Morador.objects.filter(condominio=instance.condominio).exclude(usuario__isnull=True)
-        notificacoes = [
-            Notificacao(
-                usuario=morador.usuario,
-                condominio=instance.condominio,
-                tipo='aviso',
-                mensagem=f'O documento {instance.titulo} foi adicionado pelo Síndico.',
-                lida=False
-            )
-            for morador in moradores
-        ]
-        if notificacoes:
-            Notificacao.objects.bulk_create(notificacoes)
+    if not created or not instance.condominio:
+        return
+    moradores = list(
+        Morador.objects.select_related('usuario')
+        .filter(condominio=instance.condominio)
+        .exclude(usuario__isnull=True)
+    )
+    notificacoes = [
+        Notificacao(
+            usuario=morador.usuario,
+            condominio=instance.condominio,
+            tipo='aviso',
+            mensagem=f'O documento {instance.titulo} foi adicionado pelo Síndico.',
+            link='/morador/documentos/',
+            lida=False,
+        )
+        for morador in moradores
+    ]
+    if notificacoes:
+        Notificacao.objects.bulk_create(notificacoes)
+
+    moradores_push = [
+        morador.usuario
+        for morador in moradores
+        if morador.status_aprovacao == 'APROVADO'
+        and morador.usuario
+        and morador.usuario.is_active
+    ]
+    if moradores_push:
+        from .utils import disparar_push_em_lote, obter_icone_push_condominio
+
+        disparar_push_em_lote(
+            usuarios=moradores_push,
+            titulo='Novo Documento Oficial',
+            mensagem=f'O documento "{instance.titulo}" foi publicado na Central de Documentos.',
+            link='/morador/documentos/',
+            condominio=instance.condominio,
+            icon=obter_icone_push_condominio(instance.condominio),
+            tag=f'documento-{instance.id}',
+        )
 
 from .models_zelador import *
 

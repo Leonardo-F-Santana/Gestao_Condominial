@@ -97,7 +97,7 @@ def get_condominio_ativo(request):
 
     return resolver_condominio_ativo(request)
 
-def notificar_sindicos_do_condominio(condominio, tipo, titulo, mensagem, link):
+def notificar_sindicos_do_condominio(condominio, tipo, titulo, mensagem, link, tag=None, icon=None):
 
     pass
 
@@ -133,7 +133,9 @@ def notificar_sindicos_do_condominio(condominio, tipo, titulo, mensagem, link):
 
         Notificacao.objects.bulk_create(notificacoes)
 
-    from .utils import disparar_push_individual
+    from .utils import disparar_push_individual, obter_icone_push_condominio
+
+    icone_final = icon or obter_icone_push_condominio(condominio)
 
     for sindico in sindicos:
 
@@ -148,6 +150,10 @@ def notificar_sindicos_do_condominio(condominio, tipo, titulo, mensagem, link):
             link=link,
 
             condominio=condominio,
+
+            icon=icone_final,
+
+            tag=tag,
 
         )
 
@@ -558,9 +564,31 @@ def nova_solicitacao(request):
 
                 mensagem=f'O morador {request.user.first_name} abriu um chamado para a unidade {morador.bloco}/{morador.apartamento}.',
 
-                link='/sindico/solicitacoes/'
+                link='/sindico/solicitacoes/',
+
+                tag=f'solicitacao-{solicitacao.id}',
 
             )
+
+            if tipo == 'MUDANCA':
+
+                from .utils import notificar_portaria_do_condominio
+
+                unidade_label = f"{morador.bloco}/{morador.apartamento}" if morador.bloco else morador.apartamento
+
+                notificar_portaria_do_condominio(
+
+                    condominio=morador.condominio,
+
+                    titulo='Nova Solicitação de Mudança',
+
+                    mensagem=f'Unidade {unidade_label} solicitou mudança: {descricao[:80]}',
+
+                    link='/historico_solicitacoes/',
+
+                    tag=f'solicitacao-{solicitacao.id}',
+
+                )
 
             messages.success(request, f"Solicitação #{solicitacao.id} criada com sucesso!")
 
@@ -878,6 +906,19 @@ def editar_lista_convidados(request, reserva_id):
             
         reserva.lista_convidados = lista_convidados
         reserva.save()
+
+        if reserva.status == 'APROVADA' and lista_convidados.strip():
+            from .utils import notificar_portaria_do_condominio
+
+            unidade_label = f"{morador.bloco}/{morador.apartamento}" if morador.bloco else morador.apartamento
+            notificar_portaria_do_condominio(
+                condominio=morador.condominio,
+                titulo='Lista de Convidados Atualizada',
+                mensagem=f'A unidade {unidade_label} atualizou os convidados de {reserva.area.nome} ({reserva.data.strftime("%d/%m")}).',
+                link='/',
+                tag=f'reserva-convidados-{reserva.id}',
+            )
+
         messages.success(request, 'Lista de convidados atualizada com sucesso.')
         
     return redirect('morador_reservas')
@@ -970,19 +1011,45 @@ def mensagens(request):
 
             )
 
-            notificar_sindicos_do_condominio(
+            remetente_nome = request.user.first_name or request.user.username
 
-                condominio=condominio,
+            if getattr(destinatario, 'tipo_usuario', '') == 'porteiro':
 
-                tipo='aviso',
+                from .utils import notificar_portaria_do_condominio
 
-                titulo='Nova Mensagem Recebida',
+                unidade_label = f"{morador.bloco}/{morador.apartamento}" if morador.bloco else morador.apartamento
 
-                mensagem=f"Enviada pelo morador {request.user.first_name or request.user.username}.",
+                notificar_portaria_do_condominio(
 
-                link="/sindico/mensagens/"
+                    condominio=condominio,
 
-            )
+                    titulo='Nova Mensagem de Morador',
+
+                    mensagem=f'Enviada por {remetente_nome} ({unidade_label}): {conteudo[:80]}',
+
+                    link='/mensagens/',
+
+                    tag=f'msg-portaria-u{request.user.id}',
+
+                )
+
+            else:
+
+                notificar_sindicos_do_condominio(
+
+                    condominio=condominio,
+
+                    tipo='aviso',
+
+                    titulo='Nova Mensagem Recebida',
+
+                    mensagem=f"Enviada pelo morador {remetente_nome}.",
+
+                    link="/sindico/mensagens/",
+
+                    tag=f'msg-sindico-u{request.user.id}',
+
+                )
 
             messages.success(request, 'Mensagem enviada com sucesso!')
 

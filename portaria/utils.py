@@ -20,7 +20,9 @@ from django.core.signing import BadSignature, Signer, b64_decode, b64_encode
 
 from django.db import close_old_connections, connection, transaction
 
-from django.db.models import Count, F
+from django.db.models import Count, F, Q
+
+from django.urls import reverse
 
 from django.utils import timezone
 
@@ -392,6 +394,58 @@ def enviar_push_teste_usuario(usuario, endpoint=None, link='/'):
         'removidas': removidas,
         'mensagem': 'Não foi possível entregar a notificação de teste. Reative as notificações neste dispositivo e tente novamente.',
     }
+
+
+def obter_icone_push_condominio(condominio):
+    """
+    Retorna a URL pública da logo do condomínio para uso em notificações WebPush
+    quando o condomínio possuir logo válida e codigo_convite; caso contrário retorna None
+    (permitindo fallback seguro no Service Worker).
+    """
+    if not condominio:
+        return None
+    logo = getattr(condominio, 'logo', None)
+    codigo_convite = getattr(condominio, 'codigo_convite', None)
+    if not logo or not getattr(logo, 'name', '') or not codigo_convite:
+        return None
+    try:
+        return reverse('logo_publica_condominio', kwargs={'codigo_convite': codigo_convite})
+    except Exception:
+        return None
+
+
+def notificar_portaria_do_condominio(condominio, titulo, mensagem, link='/', tag=None, icon=None):
+    """
+    Localiza em consulta única os usuários ativos da portaria vinculados ao condomínio
+    (com receber_push=True) e dispara notificação WebPush em lote com isolamento multi-tenant.
+    """
+    if not condominio:
+        return
+
+    from django.contrib.auth import get_user_model
+
+    User = get_user_model()
+    porteiros = list(
+        User.objects.filter(
+            Q(condominios=condominio) | Q(porteiro_perfil__condominio=condominio),
+            tipo_usuario='porteiro',
+            is_active=True,
+            receber_push=True,
+        ).distinct()
+    )
+    if not porteiros:
+        return
+
+    icone_final = icon or obter_icone_push_condominio(condominio)
+    disparar_push_em_lote(
+        usuarios=porteiros,
+        titulo=titulo or 'Alerta da Portaria',
+        mensagem=mensagem,
+        link=link or '/',
+        condominio=condominio,
+        icon=icone_final,
+        tag=tag,
+    )
 
 
 def resolver_condominio_ativo(request):

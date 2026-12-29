@@ -36,6 +36,7 @@ from .utils import (
     disparar_push_em_lote,
     disparar_push_individual,
     enviar_push_teste_usuario,
+    obter_icone_push_condominio,
     resolver_condominio_ativo,
 )
 
@@ -732,6 +733,46 @@ def mensagens_portaria(request):
                 resposta_a=reply_to
 
             )
+
+            if destinatario.is_active and destinatario.pk != request.user.pk:
+
+                tipo_dest = getattr(destinatario, 'tipo_usuario', '')
+
+                if tipo_dest == 'sindico':
+
+                    link_msg = '/sindico/mensagens/'
+
+                    tag_msg = f'msg-sindico-u{request.user.id}'
+
+                elif tipo_dest == 'zelador':
+
+                    link_msg = '/zelador/'
+
+                    tag_msg = f'msg-zelador-u{request.user.id}'
+
+                else:
+
+                    link_msg = '/morador/mensagens/'
+
+                    tag_msg = f'msg-morador-u{request.user.id}'
+
+                disparar_push_individual(
+
+                    destinatario,
+
+                    titulo='Nova Mensagem da Portaria',
+
+                    mensagem=conteudo[:100],
+
+                    link=link_msg,
+
+                    condominio=cond,
+
+                    icon=obter_icone_push_condominio(cond),
+
+                    tag=tag_msg,
+
+                )
 
             messages.success(request, "Mensagem enviada.")
 

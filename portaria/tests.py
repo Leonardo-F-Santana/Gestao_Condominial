@@ -564,6 +564,327 @@ class WebPushAutomatedTests(TestCase):
         self.assertNotIn('innerHTML', conteudo)
         self.assertNotIn('insertAdjacentHTML', conteudo)
 
+    @override_settings(
+        WEBPUSH_ASYNC=False,
+        VAPID_PRIVATE_KEY='fake_vapid_private_key_for_test',
+        VAPID_ADMIN_EMAIL='mailto:teste@kstech.com',
+    )
+    @patch('pywebpush.webpush')
+    def test_mensagem_morador_roteia_corretamente_portaria_vs_sindico(self, mock_webpush):
+        import json
+        from .models import Porteiro
+
+        self.user.tipo_usuario = 'morador'
+        self.user.save(update_fields=['tipo_usuario'])
+        Morador.objects.create(
+            usuario=self.user, condominio=self.cond_a, nome='Morador Msg',
+            bloco='A', apartamento='101', status_aprovacao='APROVADO',
+        )
+
+        # Porteiro ativo do Condomínio A
+        u_port_a = User.objects.create_user(
+            username='port_msg_a', password='Password@123', tipo_usuario='porteiro', receber_push=True
+        )
+        u_port_a.condominios.add(self.cond_a)
+        Porteiro.objects.create(usuario=u_port_a, condominio=self.cond_a, nome='Porteiro A')
+        PushSubscription.objects.create(
+            usuario=u_port_a, endpoint='https://fcm.googleapis.com/fcm/send/port-a', p256dh='kpa', auth='apa'
+        )
+
+        # Porteiro inativo do Condomínio A (NÃO deve receber)
+        u_port_inativo = User.objects.create_user(
+            username='port_msg_inat', password='Password@123', tipo_usuario='porteiro', receber_push=True, is_active=False
+        )
+        u_port_inativo.condominios.add(self.cond_a)
+        PushSubscription.objects.create(
+            usuario=u_port_inativo, endpoint='https://fcm.googleapis.com/fcm/send/port-inat', p256dh='kpi', auth='api'
+        )
+
+        # Porteiro ativo do Condomínio B (cross-tenant -> NÃO deve receber)
+        u_port_b = User.objects.create_user(
+            username='port_msg_b', password='Password@123', tipo_usuario='porteiro', receber_push=True
+        )
+        u_port_b.condominios.add(self.cond_b)
+        PushSubscription.objects.create(
+            usuario=u_port_b, endpoint='https://fcm.googleapis.com/fcm/send/port-b', p256dh='kpb', auth='apb'
+        )
+
+        # Síndico ativo do Condomínio A
+        u_sind_a = User.objects.create_user(
+            username='sind_msg_a', password='Password@123', tipo_usuario='sindico', receber_push=True
+        )
+        u_sind_a.condominios.add(self.cond_a)
+        Sindico.objects.create(usuario=u_sind_a, condominio=self.cond_a, nome='Síndico A')
+        PushSubscription.objects.create(
+            usuario=u_sind_a, endpoint='https://fcm.googleapis.com/fcm/send/sind-a', p256dh='ksa', auth='asa'
+        )
+
+        c_mor = Client()
+        c_mor.force_login(self.user)
+
+        # 1) Mensagem para Portaria -> notifica SOMENTE porteiro ativo do Condomínio A (não síndico, não Cond B)
+        resp_p = c_mor.post(
+            reverse('morador_mensagens'),
+            {'destinatario_id': u_port_a.id, 'conteudo': 'Vai chegar um entregador agora.'},
+        )
+        self.assertEqual(resp_p.status_code, 302)
+        self.assertEqual(mock_webpush.call_count, 1)
+        self.assertEqual(
+            mock_webpush.call_args.kwargs['subscription_info']['endpoint'],
+            'https://fcm.googleapis.com/fcm/send/port-a',
+        )
+        payload_p = json.loads(mock_webpush.call_args.kwargs['data'])
+        self.assertEqual(payload_p['link'], reverse('mensagens_portaria'))
+        self.assertEqual(payload_p['tag'], f'msg-portaria-u{self.user.id}')
+
+        # 2) Mensagem para Síndico -> notifica SOMENTE síndico do Condomínio A (não portaria)
+        mock_webpush.reset_mock()
+        resp_s = c_mor.post(
+            reverse('morador_mensagens'),
+            {'destinatario_id': u_sind_a.id, 'conteudo': 'Dúvida sobre a assembleia.'},
+        )
+        self.assertEqual(resp_s.status_code, 302)
+        self.assertEqual(mock_webpush.call_count, 1)
+        self.assertEqual(
+            mock_webpush.call_args.kwargs['subscription_info']['endpoint'],
+            'https://fcm.googleapis.com/fcm/send/sind-a',
+        )
+        payload_s = json.loads(mock_webpush.call_args.kwargs['data'])
+        self.assertEqual(payload_s['link'], reverse('sindico_mensagens'))
+        self.assertEqual(payload_s['tag'], f'msg-sindico-u{self.user.id}')
+
+    @override_settings(
+        WEBPUSH_ASYNC=False,
+        VAPID_PRIVATE_KEY='fake_vapid_private_key_for_test',
+        VAPID_ADMIN_EMAIL='mailto:teste@kstech.com',
+    )
+    @patch('pywebpush.webpush')
+    def test_resposta_mensagem_sindico_e_portaria_dispara_push_para_morador(self, mock_webpush):
+        import json
+        from .models import Porteiro
+
+        self.user.tipo_usuario = 'morador'
+        self.user.save(update_fields=['tipo_usuario'])
+        Morador.objects.create(
+            usuario=self.user, condominio=self.cond_a, nome='Morador Dest',
+            bloco='A', apartamento='102', status_aprovacao='APROVADO',
+        )
+
+        u_sind = User.objects.create_user(
+            username='sind_resp_msg', password='Password@123', tipo_usuario='sindico'
+        )
+        u_sind.condominios.add(self.cond_a)
+        Sindico.objects.create(usuario=u_sind, condominio=self.cond_a, nome='Síndico Resp')
+
+        u_port = User.objects.create_user(
+            username='port_resp_msg', password='Password@123', tipo_usuario='porteiro'
+        )
+        u_port.condominios.add(self.cond_a)
+        Porteiro.objects.create(usuario=u_port, condominio=self.cond_a, nome='Porteiro Resp')
+
+        # 1) Síndico responde ao morador
+        c_sind = Client()
+        c_sind.force_login(u_sind)
+        resp_s = c_sind.post(
+            reverse('sindico_mensagens'),
+            {'destinatario_id': self.user.id, 'conteudo': 'Olá morador, resolvido!', 'condominio_id': self.cond_a.id},
+        )
+        self.assertEqual(resp_s.status_code, 302)
+        self.assertEqual(mock_webpush.call_count, 1)
+        payload_s = json.loads(mock_webpush.call_args.kwargs['data'])
+        self.assertEqual(payload_s['link'], reverse('morador_mensagens'))
+        self.assertEqual(payload_s['tag'], f'msg-morador-u{u_sind.id}')
+
+        # 2) Portaria responde ao morador
+        mock_webpush.reset_mock()
+        c_port = Client()
+        c_port.force_login(u_port)
+        resp_p = c_port.post(
+            reverse('mensagens_portaria'),
+            {'destinatario': self.user.id, 'conteudo': 'Seu pacote já está liberado.'},
+        )
+        self.assertEqual(resp_p.status_code, 302)
+        self.assertEqual(mock_webpush.call_count, 1)
+        payload_p = json.loads(mock_webpush.call_args.kwargs['data'])
+        self.assertEqual(payload_p['link'], reverse('morador_mensagens'))
+        self.assertEqual(payload_p['tag'], f'msg-morador-u{u_port.id}')
+
+        # 3) Destinatário inativo NÃO recebe push
+        mock_webpush.reset_mock()
+        self.user.is_active = False
+        self.user.save(update_fields=['is_active'])
+        c_port.post(
+            reverse('mensagens_portaria'),
+            {'destinatario': self.user.id, 'conteudo': 'Teste usuário inativo'},
+        )
+        self.assertEqual(mock_webpush.call_count, 0)
+
+    @override_settings(
+        WEBPUSH_ASYNC=False,
+        VAPID_PRIVATE_KEY='fake_vapid_private_key_for_test',
+        VAPID_ADMIN_EMAIL='mailto:teste@kstech.com',
+    )
+    @patch('pywebpush.webpush')
+    def test_resposta_e_resolucao_ocorrencia_sindico_dispara_push_morador(self, mock_webpush):
+        import json
+        from .models import Ocorrencia
+
+        morador_a = Morador.objects.create(
+            usuario=self.user, condominio=self.cond_a, nome='Autor Ocorrência',
+            bloco='A', apartamento='201', status_aprovacao='APROVADO',
+        )
+        oc = Ocorrencia.objects.create(
+            condominio=self.cond_a, autor=morador_a, infrator='Apto 202', descricao='Barulho após 22h'
+        )
+        u_sind = User.objects.create_user(
+            username='sind_oc_push', password='Password@123', tipo_usuario='sindico'
+        )
+        u_sind.condominios.add(self.cond_a)
+        Sindico.objects.create(usuario=u_sind, condominio=self.cond_a, nome='Síndico Oc')
+
+        c_sind = Client()
+        c_sind.force_login(u_sind)
+        resp = c_sind.post(
+            reverse('sindico_alterar_status_ocorrencia', kwargs={'ocorrencia_id': oc.id}),
+            {'status': 'RESOLVIDA', 'resposta_sindico': 'Advertência emitida e caso resolvido.'},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(mock_webpush.call_count, 1)
+        payload = json.loads(mock_webpush.call_args.kwargs['data'])
+        self.assertEqual(payload['link'], reverse('morador_ocorrencias'))
+        self.assertEqual(payload['tag'], f'ocorrencia-{oc.id}')
+
+    @override_settings(
+        WEBPUSH_ASYNC=False,
+        VAPID_PRIVATE_KEY='fake_vapid_private_key_for_test',
+        VAPID_ADMIN_EMAIL='mailto:teste@kstech.com',
+    )
+    @patch('pywebpush.webpush')
+    def test_novo_documento_oficial_dispara_push_lote_e_nao_dispara_em_edicao(self, mock_webpush):
+        import json
+        from .models import DocumentoCondominio
+        from .utils import obter_icone_push_condominio
+
+        # Sem logo -> helper retorna None sem quebrar
+        self.assertIsNone(obter_icone_push_condominio(self.cond_a))
+
+        # Com logo -> helper retorna URL pública da logo do condomínio
+        self.cond_a.logo = 'condominios/logo_demo.png'
+        self.cond_a.save(update_fields=['logo'])
+        icone_esperado = reverse('logo_publica_condominio', kwargs={'codigo_convite': self.cond_a.codigo_convite})
+        self.assertEqual(obter_icone_push_condominio(self.cond_a), icone_esperado)
+
+        # Morador aprovado no Cond A (DEVE receber)
+        Morador.objects.create(
+            usuario=self.user, condominio=self.cond_a, nome='Aprovado Doc',
+            bloco='A', apartamento='301', status_aprovacao='APROVADO',
+        )
+        # Morador AGUARDANDO no Cond A (NÃO deve receber)
+        u_pend = User.objects.create_user(username='mor_pend_doc', password='123', receber_push=True)
+        u_pend.condominios.add(self.cond_a)
+        Morador.objects.create(
+            usuario=u_pend, condominio=self.cond_a, nome='Pendente Doc',
+            bloco='A', apartamento='302', status_aprovacao='AGUARDANDO',
+        )
+        PushSubscription.objects.create(
+            usuario=u_pend, endpoint='https://fcm.googleapis.com/fcm/send/pend-doc', p256dh='kp', auth='ap'
+        )
+        # Morador no Cond B (cross-tenant -> NÃO deve receber)
+        Morador.objects.create(
+            usuario=self.user_cond_b, condominio=self.cond_b, nome='Cond B Doc',
+            bloco='B', apartamento='101', status_aprovacao='APROVADO',
+        )
+
+        # Criação dispara 1 push em lote apenas para o morador aprovado do Cond A
+        doc = DocumentoCondominio.objects.create(
+            condominio=self.cond_a,
+            titulo='Regimento Interno 2027',
+            categoria='REGIMENTO',
+            arquivo='documentos/regimento_2027.pdf',
+        )
+        self.assertEqual(mock_webpush.call_count, 1)
+        payload = json.loads(mock_webpush.call_args.kwargs['data'])
+        self.assertEqual(payload['link'], reverse('morador_documentos'))
+        self.assertEqual(payload['tag'], f'documento-{doc.id}')
+        self.assertEqual(payload['icon'], icone_esperado)
+
+        # Edição do mesmo documento (created=False) NÃO pode reenviar push
+        mock_webpush.reset_mock()
+        doc.titulo = 'Regimento Interno 2027 Atualizado'
+        doc.save()
+        self.assertEqual(mock_webpush.call_count, 0)
+
+    @override_settings(
+        WEBPUSH_ASYNC=False,
+        VAPID_PRIVATE_KEY='fake_vapid_private_key_for_test',
+        VAPID_ADMIN_EMAIL='mailto:teste@kstech.com',
+    )
+    @patch('pywebpush.webpush')
+    def test_eventos_morador_para_portaria_mudanca_e_lista_convidados(self, mock_webpush):
+        import json
+        from datetime import timedelta
+        from django.utils import timezone
+        from .models import AreaComum, Porteiro, Reserva
+
+        self.user.tipo_usuario = 'morador'
+        self.user.save(update_fields=['tipo_usuario'])
+        morador_a = Morador.objects.create(
+            usuario=self.user, condominio=self.cond_a, nome='Morador Eventos',
+            bloco='B', apartamento='404', status_aprovacao='APROVADO',
+        )
+
+        u_port = User.objects.create_user(
+            username='port_ev_a', password='Password@123', tipo_usuario='porteiro', receber_push=True
+        )
+        u_port.condominios.add(self.cond_a)
+        Porteiro.objects.create(usuario=u_port, condominio=self.cond_a, nome='Porteiro Ev')
+        PushSubscription.objects.create(
+            usuario=u_port, endpoint='https://fcm.googleapis.com/fcm/send/port-ev', p256dh='kpe', auth='ape'
+        )
+
+        c_mor = Client()
+        c_mor.force_login(self.user)
+
+        # 1) Solicitação MUDANCA notifica a Portaria com link /historico_solicitacoes/
+        resp_sol = c_mor.post(
+            reverse('morador_nova_solicitacao'),
+            {'tipo': 'MUDANCA', 'descricao': 'Mudança agendada para sábado às 9h.'},
+        )
+        self.assertEqual(resp_sol.status_code, 302)
+        self.assertEqual(mock_webpush.call_count, 1)
+        payload_sol = json.loads(mock_webpush.call_args.kwargs['data'])
+        self.assertEqual(payload_sol['link'], reverse('historico_solicitacoes'))
+        self.assertTrue(payload_sol['tag'].startswith('solicitacao-'))
+
+        # 2) Lista de convidados atualizada em reserva APROVADA notifica a Portaria com link '/'
+        mock_webpush.reset_mock()
+        from datetime import time
+
+        area = AreaComum.objects.create(
+            condominio=self.cond_a,
+            nome='Salão de Festas',
+            capacidade=50,
+            horario_abertura=time(8, 0),
+            horario_fechamento=time(22, 0),
+        )
+        reserva = Reserva.objects.create(
+            area=area,
+            morador=morador_a,
+            data=timezone.now().date() + timedelta(days=5),
+            horario_inicio=time(14, 0),
+            horario_fim=time(18, 0),
+            status='APROVADA',
+        )
+        resp_conv = c_mor.post(
+            reverse('morador_editar_convidados', kwargs={'reserva_id': reserva.id}),
+            {'lista_convidados': 'João Silva, Maria Clara'},
+        )
+        self.assertEqual(resp_conv.status_code, 302)
+        self.assertEqual(mock_webpush.call_count, 1)
+        payload_conv = json.loads(mock_webpush.call_args.kwargs['data'])
+        self.assertEqual(payload_conv['link'], reverse('home'))
+        self.assertEqual(payload_conv['tag'], f'reserva-convidados-{reserva.id}')
+
 
 from datetime import timedelta
 from django.utils import timezone
