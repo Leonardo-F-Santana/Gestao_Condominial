@@ -885,6 +885,106 @@ class WebPushAutomatedTests(TestCase):
         self.assertEqual(payload_conv['link'], reverse('home'))
         self.assertEqual(payload_conv['tag'], f'reserva-convidados-{reserva.id}')
 
+    def test_service_worker_rota_raiz_headers_e_conteudo(self):
+        url_sw = reverse('service_worker')
+        self.assertEqual(url_sw, '/sw.js')
+
+        resp = Client().get(url_sw)
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp['Content-Type'].startswith('application/javascript'))
+        self.assertEqual(resp['Service-Worker-Allowed'], '/')
+        self.assertEqual(resp['Cache-Control'], 'no-cache, no-store, must-revalidate')
+        self.assertEqual(resp['X-Content-Type-Options'], 'nosniff')
+
+        conteudo = resp.content.decode('utf-8')
+        self.assertIn('self.skipWaiting()', conteudo)
+        self.assertIn('self.clients.claim()', conteudo)
+        self.assertIn("self.addEventListener('push'", conteudo)
+        self.assertIn("event.request.mode === 'navigate'", conteudo)
+        self.assertIn("'/media/'", conteudo)
+        self.assertIn("'/api/'", conteudo)
+        self.assertIn("'/sw.js'", conteudo)
+
+        # POST não permitido na entrega do Service Worker
+        resp_post = Client().post(url_sw)
+        self.assertEqual(resp_post.status_code, 405)
+
+    def test_templates_push_usam_sw_raiz_e_seletores_consistentes_com_js(self):
+        import os
+        from django.conf import settings
+        from .models import Porteiro, Zelador
+
+        # 1) Página pública de cadastro usa /sw.js com escopo '/'
+        resp_cad = Client().get(
+            reverse('cadastro_morador', kwargs={'codigo_convite': self.cond_a.codigo_convite})
+        )
+        self.assertEqual(resp_cad.status_code, 200)
+        self.assertContains(resp_cad, "navigator.serviceWorker.register('/sw.js', { scope: '/' })")
+
+        # 2) Todos os 4 portais renderizam data-sw-url="/sw.js", push_manager.js?v=20261229b e todos os seletores data-push-*
+        seletores_painel = [
+            'data-push-panel',
+            'data-push-status-badge',
+            'data-push-status-detail',
+            'data-push-toggle',
+            'data-push-test-btn',
+            'data-push-feedback',
+        ]
+
+        Morador.objects.create(
+            usuario=self.user, condominio=self.cond_a, nome='Morador SW',
+            bloco='A', apartamento='101', status_aprovacao='APROVADO',
+        )
+        u_sind = User.objects.create_user(
+            username='sind_sw_ui', password='Password@123', tipo_usuario='sindico'
+        )
+        u_sind.condominios.add(self.cond_a)
+        Sindico.objects.create(usuario=u_sind, condominio=self.cond_a, nome='Síndico SW')
+
+        u_zel = User.objects.create_user(
+            username='zel_sw_ui', password='Password@123', tipo_usuario='zelador'
+        )
+        u_zel.condominios.add(self.cond_a)
+        Zelador.objects.create(usuario=u_zel, condominio=self.cond_a, nome='Zelador SW')
+
+        u_port = User.objects.create_user(
+            username='port_sw_ui', password='Password@123', tipo_usuario='porteiro'
+        )
+        u_port.condominios.add(self.cond_a)
+        Porteiro.objects.create(usuario=u_port, condominio=self.cond_a, nome='Porteiro SW')
+
+        alvos = [
+            (self.user, reverse('editar_perfil_morador'), False),
+            (u_sind, reverse('editar_perfil_sindico'), False),
+            (u_zel, reverse('perfil_zelador'), False),
+            (u_port, reverse('home'), True),
+        ]
+        for usuario, url, exige_dot in alvos:
+            c = Client()
+            c.force_login(usuario)
+            resp = c.get(url)
+            self.assertEqual(resp.status_code, 200, f'Falha ao carregar {url}')
+            self.assertContains(resp, 'data-sw-url="/sw.js"')
+            self.assertContains(resp, 'push_manager.js?v=20261229b')
+            self.assertContains(resp, 'id="ks-push-config"')
+            for attr in seletores_painel:
+                self.assertContains(resp, attr)
+            if exige_dot:
+                self.assertContains(resp, 'data-push-dot')
+
+        # 3) Contrato estático do push_manager.js: sem navigator.serviceWorker.ready bloqueante e sem innerHTML
+        caminho_js = os.path.join(str(settings.BASE_DIR), 'static', 'js', 'push_manager.js')
+        with open(caminho_js, 'r', encoding='utf-8') as f:
+            js_src = f.read()
+        self.assertNotIn('navigator.serviceWorker.ready', js_src)
+        self.assertNotIn('innerHTML', js_src)
+        self.assertNotIn('insertAdjacentHTML', js_src)
+        self.assertIn("scope: '/'", js_src)
+        self.assertIn("endsWith('/static/')", js_src)
+        self.assertIn('Notification.requestPermission()', js_src)
+        for attr in seletores_painel + ['data-push-dot']:
+            self.assertIn(f'[{attr}]', js_src)
+
 
 from datetime import timedelta
 from django.utils import timezone

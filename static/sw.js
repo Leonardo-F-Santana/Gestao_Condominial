@@ -1,4 +1,4 @@
-const CACHE_NAME = 'splash-rc-v10'; 
+const CACHE_NAME = 'splash-rc-v11'; 
 const ASSETS_TO_CACHE = [
     'https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css',
     'https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css',
@@ -35,19 +35,66 @@ self.addEventListener('activate', event => {
 
 
 self.addEventListener('fetch', event => {
-    const bypassRoutes = ['/login', '/logout', '/admin', '/password_reset', '/reset', '/api/', '/sindico/', '/morador/', '/portaria/', '/pwa/manifest/', '/manifest/', 'manifest.json'];
-    if (bypassRoutes.some(route => event.request.url.includes(route))) {
-        event.respondWith(fetch(event.request)); 
+    if (event.request.method !== 'GET') return;
+    if (event.request.mode === 'navigate') return;
+
+    let reqUrl;
+    try {
+        reqUrl = new URL(event.request.url);
+    } catch (e) {
         return;
     }
 
-    if (event.request.method !== 'GET') return;
+    if (reqUrl.protocol !== 'http:' && reqUrl.protocol !== 'https:') return;
+
+    const bypassPrefixes = [
+        '/sw.js',
+        '/api/',
+        '/media/',
+        '/admin',
+        '/login',
+        '/logout',
+        '/password_reset',
+        '/reset',
+        '/recuperar-senha',
+        '/alterar-senha',
+        '/trocar-condominio',
+        '/atualizar_preferencia_push',
+        '/sindico/',
+        '/morador/',
+        '/zelador/',
+        '/portaria/',
+        '/pwa/',
+        '/manifest/',
+        '/cadastro/',
+        '/convite/'
+    ];
+    if (
+        reqUrl.origin === self.location.origin &&
+        bypassPrefixes.some(prefix => reqUrl.pathname === prefix || reqUrl.pathname.startsWith(prefix))
+    ) {
+        return;
+    }
+
+    const isStaticAsset = (
+        reqUrl.origin === self.location.origin &&
+        reqUrl.pathname.startsWith('/static/') &&
+        !reqUrl.pathname.endsWith('/sw.js')
+    );
+    const isCdnAsset = ASSETS_TO_CACHE.includes(event.request.url);
+
+    // Somente arquivos estáticos e CDNs de interface entram no Cache Storage
+    if (!isStaticAsset && !isCdnAsset) {
+        return;
+    }
 
     event.respondWith(
         fetch(event.request)
             .then(response => {
-                const clone = response.clone();
-                caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+                if (response && response.ok) {
+                    const clone = response.clone();
+                    caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+                }
                 return response;
             })
             .catch(() => caches.match(event.request))

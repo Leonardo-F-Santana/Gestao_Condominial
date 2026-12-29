@@ -385,6 +385,8 @@ from portaria import views as portaria_views
 
 urlpatterns += [
 
+    path('sw.js', portaria_views.service_worker, name='service_worker'),
+
     re_path(r'^media/(?P<path>.*)$', portaria_views.servir_midia_protegida, name='servir_midia_protegida'),
 
     path('condominio/<uuid:codigo_convite>/logo/', portaria_views.logo_publica_condominio, name='logo_publica_condominio'),

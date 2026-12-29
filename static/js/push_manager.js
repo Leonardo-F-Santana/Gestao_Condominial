@@ -3,6 +3,7 @@
 
     var BANNER_DISMISS_KEY = 'ks_push_banner_dismissed';
     var LOGOUT_CLEANUP_TIMEOUT_MS = 1200;
+    var SW_READY_TIMEOUT_MS = 6000;
 
     function lerConfig() {
         var el = document.getElementById('ks-push-config');
@@ -12,7 +13,7 @@
             vapidKey: (el.getAttribute('data-vapid-key') || '').trim(),
             receberPush: el.getAttribute('data-receber-push') === '1',
             perfil: (el.getAttribute('data-perfil') || '').trim(),
-            swUrl: (el.getAttribute('data-sw-url') || '/static/sw.js').trim(),
+            swUrl: (el.getAttribute('data-sw-url') || '/sw.js').trim(),
             subscribeUrl: (el.getAttribute('data-subscribe-url') || '/api/push/subscribe/').trim(),
             unsubscribeUrl: (el.getAttribute('data-unsubscribe-url') || '/api/push/unsubscribe/').trim(),
             prefUrl: (el.getAttribute('data-pref-url') || '/atualizar_preferencia_push/').trim(),
@@ -88,26 +89,137 @@
         }
     }
 
-    async function obterRegistration(cfg) {
-        if (!('serviceWorker' in navigator)) return null;
+    function limparRegistrosLegados() {
+        if (!('serviceWorker' in navigator) || typeof navigator.serviceWorker.getRegistrations !== 'function') {
+            return;
+        }
         try {
-            await navigator.serviceWorker.register(cfg.swUrl);
-            var reg = await navigator.serviceWorker.ready;
-            return reg || null;
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+                (regs || []).forEach(function (reg) {
+                    try {
+                        if (!reg || !reg.scope) return;
+                        var parsed = new URL(reg.scope, window.location.origin);
+                        if (parsed.origin === window.location.origin && parsed.pathname.endsWith('/static/')) {
+                            reg.unregister().catch(function () {});
+                        }
+                    } catch (innerErr) {
+                        // Ignora erro pontual ao verificar escopo legado
+                    }
+                });
+            }).catch(function () {});
         } catch (err) {
-            console.error('Falha ao registrar Service Worker:', err);
-            return null;
+            // Limpeza em background nunca bloqueia o fluxo principal
+        }
+    }
+
+    function aguardarWorkerAtivo(reg, timeoutMs) {
+        if (!reg) return Promise.resolve(null);
+        if (reg.active && reg.active.state === 'activated') {
+            return Promise.resolve(reg);
+        }
+
+        var worker = reg.installing || reg.waiting || reg.active;
+        if (!worker) {
+            return Promise.resolve(reg.active ? reg : null);
+        }
+
+        return new Promise(function (resolve) {
+            var settled = false;
+            var timerId = null;
+
+            function finalizar(resultado) {
+                if (settled) return;
+                settled = true;
+                if (timerId !== null) {
+                    clearTimeout(timerId);
+                }
+                if (worker && typeof worker.removeEventListener === 'function') {
+                    worker.removeEventListener('statechange', onStateChange);
+                }
+                resolve(resultado);
+            }
+
+            function onStateChange() {
+                if (reg.active && reg.active.state === 'activated') {
+                    finalizar(reg);
+                    return;
+                }
+                if (worker.state === 'activated') {
+                    finalizar(reg);
+                    return;
+                }
+                if (worker.state === 'redundant') {
+                    finalizar(reg.active ? reg : null);
+                }
+            }
+
+            timerId = setTimeout(function () {
+                finalizar(reg.active ? reg : null);
+            }, timeoutMs || SW_READY_TIMEOUT_MS);
+
+            if (typeof worker.addEventListener === 'function') {
+                worker.addEventListener('statechange', onStateChange);
+            }
+            onStateChange();
+        });
+    }
+
+    async function obterRegistration(cfg) {
+        if (!('serviceWorker' in navigator)) {
+            return { registration: null, error: 'unsupported' };
+        }
+        var reg = null;
+        try {
+            var swUrl = (cfg && cfg.swUrl) ? cfg.swUrl : '/sw.js';
+            try {
+                reg = await navigator.serviceWorker.register(swUrl, { scope: '/' });
+            } catch (regErr) {
+                console.error('Falha ao registrar Service Worker:', regErr);
+                if (typeof navigator.serviceWorker.getRegistration === 'function') {
+                    reg = await navigator.serviceWorker.getRegistration('/');
+                }
+                if (!reg) {
+                    return { registration: null, error: 'sw_register_failed' };
+                }
+            }
+
+            var activeReg = await aguardarWorkerAtivo(reg, SW_READY_TIMEOUT_MS);
+            if (activeReg && activeReg.active) {
+                limparRegistrosLegados();
+                return { registration: activeReg, error: null };
+            }
+
+            if (typeof navigator.serviceWorker.getRegistration === 'function') {
+                var fallbackReg = await navigator.serviceWorker.getRegistration('/');
+                if (fallbackReg && fallbackReg.active) {
+                    limparRegistrosLegados();
+                    return { registration: fallbackReg, error: null };
+                }
+            }
+
+            return { registration: null, error: 'sw_activation_timeout' };
+        } catch (err) {
+            console.error('Falha ao obter registro do Service Worker:', err);
+            return { registration: null, error: 'sw_error' };
         }
     }
 
     async function obterSubscricaoAtual(cfg) {
-        var reg = await obterRegistration(cfg);
-        if (!reg || !reg.pushManager) return { registration: reg, subscription: null };
+        var res = await obterRegistration(cfg);
+        var reg = res.registration;
+        if (!reg || !reg.pushManager) {
+            return {
+                registration: reg,
+                subscription: null,
+                swError: res.error || 'sw_unavailable'
+            };
+        }
         try {
             var sub = await reg.pushManager.getSubscription();
-            return { registration: reg, subscription: sub };
+            return { registration: reg, subscription: sub, swError: null };
         } catch (err) {
-            return { registration: reg, subscription: null };
+            console.error('Falha ao consultar subscrição local:', err);
+            return { registration: reg, subscription: null, swError: 'subscription_check_failed' };
         }
     }
 
@@ -163,7 +275,8 @@
             }
 
             try {
-                var registration = await obterRegistration(cfg);
+                var regRes = await obterRegistration(cfg);
+                var registration = regRes ? regRes.registration : null;
                 if (!registration || !registration.pushManager) {
                     return { ok: false, reason: 'sw_unavailable' };
                 }
@@ -300,6 +413,19 @@
             }
 
             var info = await obterSubscricaoAtual(cfg);
+            if (info.swError) {
+                return {
+                    code: 'sw_error',
+                    badgeText: 'Falha no Service Worker',
+                    badgeClass: 'bg-danger text-white',
+                    detail: 'Não foi possível iniciar o serviço de notificações neste navegador. Recarregue a página e tente novamente.',
+                    checked: false,
+                    canToggle: true,
+                    canTest: false,
+                    dotColor: '#ef4444'
+                };
+            }
+
             var hasLocalSub = Boolean(info.subscription);
 
             if (Notification.permission === 'granted' && state.receberPush && hasLocalSub) {
@@ -340,8 +466,47 @@
             };
         }
 
+        function definirControlesOcupados(mensagem) {
+            document.querySelectorAll('[data-push-panel]').forEach(function (panel) {
+                var toggle = panel.querySelector('[data-push-toggle]');
+                var btnTest = panel.querySelector('[data-push-test-btn]');
+                var feedback = panel.querySelector('[data-push-feedback]');
+
+                if (toggle) {
+                    toggle.disabled = true;
+                }
+                if (btnTest) {
+                    btnTest.disabled = true;
+                }
+                if (feedback && typeof mensagem === 'string') {
+                    feedback.textContent = mensagem;
+                    feedback.classList.remove('d-none', 'text-success', 'text-danger', 'text-muted');
+                    if (mensagem) {
+                        feedback.classList.add('text-muted');
+                    } else {
+                        feedback.classList.add('d-none');
+                    }
+                }
+            });
+        }
+
         async function atualizarPaineis(feedbackText, feedbackIsError) {
-            var diag = await calcularDiagnostico();
+            var diag;
+            try {
+                diag = await calcularDiagnostico();
+            } catch (err) {
+                console.error('Erro ao calcular diagnóstico de notificações:', err);
+                diag = {
+                    code: 'error',
+                    badgeText: 'Erro ao verificar',
+                    badgeClass: 'bg-danger text-white',
+                    detail: 'Não foi possível verificar o status das notificações. Recarregue a página e tente novamente.',
+                    checked: false,
+                    canToggle: true,
+                    canTest: false,
+                    dotColor: '#ef4444'
+                };
+            }
 
             document.querySelectorAll('[data-push-dot]').forEach(function (dot) {
                 dot.style.backgroundColor = diag.dotColor;
@@ -396,30 +561,46 @@
                         if (state.busy) return;
                         state.busy = true;
                         var desejaAtivar = Boolean(toggle.checked);
-                        await atualizarPaineis('Atualizando...', false);
+                        // Mantém ação 100% síncrona antes de Notification.requestPermission() (gesto do usuário iOS/Safari)
+                        definirControlesOcupados(desejaAtivar ? 'Ativando notificações...' : 'Desativando notificações...');
 
+                        var feedbackMsg = '';
+                        var feedbackErro = false;
                         try {
                             if (desejaAtivar) {
                                 var resOn = await subscribeCurrentDevice({ interactive: true });
                                 if (resOn.ok) {
                                     removerBanner();
-                                    await atualizarPaineis('Notificações ativadas neste aparelho.', false);
+                                    feedbackMsg = 'Notificações ativadas neste aparelho.';
                                 } else if (resOn.reason === 'denied') {
-                                    await atualizarPaineis('Permissão negada no navegador. Libere nas configurações do site.', true);
+                                    feedbackMsg = 'Permissão negada no navegador. Libere nas configurações do site.';
+                                    feedbackErro = true;
+                                } else if (resOn.reason === 'default') {
+                                    feedbackMsg = 'Autorização cancelada. Ligue a chave novamente quando desejar ativar.';
+                                    feedbackErro = true;
+                                } else if (resOn.reason === 'sw_unavailable') {
+                                    feedbackMsg = 'Service Worker indisponível ou demorou para responder. Recarregue a página e tente novamente.';
+                                    feedbackErro = true;
                                 } else {
-                                    await atualizarPaineis('Não foi possível ativar as notificações agora.', true);
+                                    feedbackMsg = 'Não foi possível ativar as notificações agora.';
+                                    feedbackErro = true;
                                 }
                             } else {
                                 var resOff = await unsubscribeCurrentDevice({ manterPreferencia: false });
                                 if (resOff.ok) {
-                                    await atualizarPaineis('Notificações desativadas para sua conta.', false);
+                                    feedbackMsg = 'Notificações desativadas para sua conta.';
                                 } else {
-                                    await atualizarPaineis('Erro ao desativar notificações. Tente novamente.', true);
+                                    feedbackMsg = 'Erro ao desativar notificações. Tente novamente.';
+                                    feedbackErro = true;
                                 }
                             }
+                        } catch (err) {
+                            console.error('Erro inesperado ao alternar notificações push:', err);
+                            feedbackMsg = 'Erro inesperado ao atualizar as notificações. Tente novamente.';
+                            feedbackErro = true;
                         } finally {
                             state.busy = false;
-                            await atualizarPaineis();
+                            await atualizarPaineis(feedbackMsg, feedbackErro);
                         }
                     });
                 }
@@ -428,8 +609,10 @@
                     btnTest.addEventListener('click', async function () {
                         if (state.busy) return;
                         state.busy = true;
-                        await atualizarPaineis('Enviando notificação de teste...', false);
+                        definirControlesOcupados('Enviando notificação de teste...');
 
+                        var feedbackMsg = '';
+                        var feedbackErro = false;
                         try {
                             var info = await obterSubscricaoAtual(cfg);
                             var endpoint = info.subscription ? (info.subscription.endpoint || '') : '';
@@ -441,19 +624,18 @@
                                 data = {};
                             }
                             if (resp.ok && data.ok) {
-                                await atualizarPaineis(data.mensagem || 'Notificação de teste enviada com sucesso!', false);
+                                feedbackMsg = data.mensagem || 'Notificação de teste enviada com sucesso!';
                             } else {
-                                await atualizarPaineis(
-                                    data.mensagem || 'Não foi possível enviar a notificação de teste.',
-                                    true
-                                );
+                                feedbackMsg = data.mensagem || 'Não foi possível enviar a notificação de teste.';
+                                feedbackErro = true;
                             }
                         } catch (err) {
                             console.error('Erro ao testar push:', err);
-                            await atualizarPaineis('Falha de conexão ao enviar notificação de teste.', true);
+                            feedbackMsg = 'Falha de conexão ao enviar notificação de teste.';
+                            feedbackErro = true;
                         } finally {
                             state.busy = false;
-                            await atualizarPaineis();
+                            await atualizarPaineis(feedbackMsg, feedbackErro);
                         }
                     });
                 }
@@ -528,14 +710,20 @@
 
             btnAtivar.addEventListener('click', async function () {
                 btnAtivar.disabled = true;
-                var res = await subscribeCurrentDevice({ interactive: true });
-                removerBanner();
-                if (!res.ok) {
-                    try {
-                        window.sessionStorage.setItem(BANNER_DISMISS_KEY, '1');
-                    } catch (e) {}
+                try {
+                    var res = await subscribeCurrentDevice({ interactive: true });
+                    removerBanner();
+                    if (!res.ok) {
+                        try {
+                            window.sessionStorage.setItem(BANNER_DISMISS_KEY, '1');
+                        } catch (e) {}
+                    }
+                } catch (err) {
+                    console.error('Erro ao ativar notificações pelo banner:', err);
+                    removerBanner();
+                } finally {
+                    await atualizarPaineis();
                 }
-                await atualizarPaineis();
             });
 
             btnFechar.addEventListener('click', function () {
@@ -618,15 +806,23 @@
 
         if (env.hasSupport && !env.iosRequiresStandalone && cfg.vapidKey) {
             // Registra o Service Worker sem pedir permissão automática
-            obterRegistration(cfg).then(async function () {
-                // Só sincroniza silenciosamente se o usuário optou por receberPush E já deu permissão
-                if (state.receberPush && Notification.permission === 'granted') {
-                    await subscribeCurrentDevice({ interactive: false });
-                } else if (Notification.permission === 'default') {
-                    exibirBannerOptIn();
-                }
-                await atualizarPaineis();
-            });
+            obterRegistration(cfg)
+                .then(async function (regRes) {
+                    if (regRes && regRes.registration) {
+                        // Só sincroniza silenciosamente se o usuário optou por receberPush E já deu permissão
+                        if (state.receberPush && Notification.permission === 'granted') {
+                            await subscribeCurrentDevice({ interactive: false });
+                        } else if (Notification.permission === 'default') {
+                            exibirBannerOptIn();
+                        }
+                    }
+                })
+                .catch(function (err) {
+                    console.error('Erro na inicialização de WebPush:', err);
+                })
+                .finally(function () {
+                    atualizarPaineis();
+                });
         } else {
             atualizarPaineis();
         }

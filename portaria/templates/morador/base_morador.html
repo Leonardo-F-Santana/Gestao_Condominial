@@ -345,7 +345,7 @@
          data-vapid-key="{{ VAPID_PUBLIC_KEY }}"
          data-receber-push="{% if request.user.receber_push %}1{% else %}0{% endif %}"
          data-perfil="morador"
-         data-sw-url="{% static 'sw.js' %}"
+         data-sw-url="{% url 'service_worker' %}"
          data-subscribe-url="{% url 'salvar_inscricao_push' %}"
          data-unsubscribe-url="{% url 'remover_subscricao' %}"
          data-pref-url="{% url 'atualizar_preferencia_push' %}"
@@ -355,7 +355,7 @@
     {% endif %}
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="{% static 'js/push_manager.js' %}?v=20261229" defer></script>
+    <script src="{% static 'js/push_manager.js' %}?v=20261229b" defer></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>

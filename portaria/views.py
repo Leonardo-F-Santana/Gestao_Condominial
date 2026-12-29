@@ -26,7 +26,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie, csrf_exempt
 
 from django.views.decorators.cache import never_cache
 
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_http_methods
 
 from django_ratelimit.decorators import ratelimit
 
@@ -3099,4 +3099,42 @@ def icone_pwa_sindico(request, token, tamanho):
     response = HttpResponse(conteudo_png, content_type="image/png")
     response["X-Content-Type-Options"] = "nosniff"
     response["Cache-Control"] = "public, max-age=86400"
+    return response
+
+
+@require_http_methods(["GET", "HEAD"])
+def service_worker(request):
+    """
+    Entrega o Service Worker na raiz do domínio (/sw.js) com escopo '/'
+    e cabeçalhos anti-cache estritos para atualização imediata nos navegadores.
+    """
+    candidatos_dir = [
+        os.path.abspath(os.path.join(str(settings.BASE_DIR), "static")),
+    ]
+    if getattr(settings, "STATIC_ROOT", None):
+        candidatos_dir.append(os.path.abspath(str(settings.STATIC_ROOT)))
+
+    full_path = None
+    for base_dir in candidatos_dir:
+        try:
+            candidato = safe_join(base_dir, "sw.js")
+        except (SuspiciousFileOperation, ValueError):
+            continue
+        if os.path.isfile(candidato):
+            full_path = candidato
+            break
+
+    if not full_path:
+        raise Http404("Service Worker não encontrado.")
+
+    with open(full_path, "rb") as arquivo_sw:
+        conteudo_sw = arquivo_sw.read()
+
+    response = HttpResponse(
+        conteudo_sw,
+        content_type="application/javascript; charset=utf-8",
+    )
+    response["Service-Worker-Allowed"] = "/"
+    response["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    response["X-Content-Type-Options"] = "nosniff"
     return response
