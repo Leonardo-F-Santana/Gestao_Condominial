@@ -24,7 +24,9 @@ from django.core.exceptions import ValidationError
 from .utils import (
     criar_reserva_area_comum,
     gerar_token_convite_reserva,
+    obter_morador_aprovado,
     resolver_condominio_ativo,
+    usuario_pode_voltar_modo_sindico,
 )
 
 from .validators import validar_upload_documento, validar_upload_imagem
@@ -47,15 +49,49 @@ def get_morador_from_user(user):
 
         return None
 
-def morador_required(view_func):
+def _notificacoes_morador_qs(user, morador):
+    """
+    Escopa notificações do portal do morador:
+    - Para síndico no Modo Morador: estritamente o condomínio da ficha Morador
+      (nunca vaza nem marca como lidas notificações de outros condomínios gerenciados).
+    - Para morador comum: condomínio do morador ou notificações legadas sem condomínio.
+    """
+    qs = Notificacao.objects.filter(usuario=user)
+    if not morador or not getattr(morador, 'condominio_id', None):
+        return qs.none()
+    if usuario_pode_voltar_modo_sindico(user):
+        return qs.filter(condominio_id=morador.condominio_id)
+    return qs.filter(Q(condominio_id=morador.condominio_id) | Q(condominio__isnull=True))
 
-    pass
+
+def morador_required(view_func):
 
     def wrapper(request, *args, **kwargs):
 
-        morador = get_morador_from_user(request.user)
+        user = request.user
+        tipo = getattr(user, 'tipo_usuario', '')
+        morador = get_morador_from_user(user)
 
-        if not morador:
+        # Síndico em Duplo Papel: exige Morador aprovado; se não tiver, volta ao painel SEM logout
+        if tipo == 'sindico':
+            morador_aprovado = obter_morador_aprovado(user)
+            if not morador_aprovado:
+                messages.warning(
+                    request,
+                    "Para acessar o Modo Morador, é necessário possuir um cadastro de morador aprovado vinculado à sua conta.",
+                )
+                return redirect('sindico_painel')
+            request.morador = morador_aprovado
+            return view_func(request, *args, **kwargs)
+
+        if user.is_superuser and not morador:
+            return redirect('admin:index')
+
+        if tipo not in ('morador', '') and not user.is_superuser:
+            messages.error(request, "Você não tem acesso ao portal do morador.")
+            return redirect('home')
+
+        if not morador or not getattr(morador, 'condominio_id', None):
 
             messages.error(request, "Você não tem acesso ao portal do morador.")
 
@@ -65,9 +101,24 @@ def morador_required(view_func):
 
             return redirect('login')
 
-        if getattr(morador, 'status_aprovacao', 'APROVADO') == 'AGUARDANDO':
+        status = getattr(morador, 'status_aprovacao', 'APROVADO')
+
+        if status == 'AGUARDANDO':
 
             return render(request, 'morador/aguardando_aprovacao.html', {'morador': morador})
+
+        if status != 'APROVADO':
+
+            messages.error(
+                request,
+                "Seu acesso ao portal do morador está inativo ou não foi aprovado. Entre em contato com a administração.",
+            )
+
+            from django.contrib.auth import logout
+
+            logout(request)
+
+            return redirect('login')
 
         request.morador = morador
 
@@ -97,7 +148,7 @@ def get_condominio_ativo(request):
 
     return resolver_condominio_ativo(request)
 
-def notificar_sindicos_do_condominio(condominio, tipo, titulo, mensagem, link, tag=None, icon=None):
+def notificar_sindicos_do_condominio(condominio, tipo, titulo, mensagem, link, tag=None, icon=None, excluir_usuario_id=None):
 
     pass
 
@@ -108,6 +159,10 @@ def notificar_sindicos_do_condominio(condominio, tipo, titulo, mensagem, link, t
     User_model = get_user_model()
 
     sindicos = User_model.objects.filter(condominios=condominio, tipo_usuario='sindico')
+
+    if excluir_usuario_id is not None:
+
+        sindicos = sindicos.exclude(id=excluir_usuario_id)
 
     mensagem_final = f"[{titulo}] {mensagem}" if titulo else mensagem
 
@@ -161,9 +216,9 @@ def morador_context(request, extra_context=None, active_page=None):
 
     pass
 
-    morador = get_morador_ativo(request)
+    morador = getattr(request, 'morador', None) or get_morador_ativo(request)
 
-    condominio = get_condominio_ativo(request)
+    condominio = morador.condominio if (morador and getattr(morador, 'condominio_id', None)) else None
 
     context = {
 
@@ -177,17 +232,17 @@ def morador_context(request, extra_context=None, active_page=None):
 
     if request.user.is_authenticated:
 
-        context['notificacoes_nao_lidas'] = Notificacao.objects.filter(
+        context['notificacoes_nao_lidas'] = _notificacoes_morador_qs(
+            request.user, morador
+        ).filter(lida=False).count()
 
-            usuario=request.user, lida=False
-
-        ).count()
-
-        context['mensagens_nao_lidas'] = Mensagem.objects.filter(
-
-            destinatario=request.user, lida=False
-
-        ).count()
+        context['mensagens_nao_lidas'] = (
+            Mensagem.objects.filter(
+                destinatario=request.user, condominio=condominio, lida=False
+            ).count()
+            if condominio
+            else 0
+        )
 
         context['VAPID_PUBLIC_KEY'] = getattr(settings, 'VAPID_PUBLIC_KEY', '')
 
@@ -225,9 +280,7 @@ def portal_home(request):
 
     ).count()
 
-    avisos_nao_lidos = Notificacao.objects.filter(
-
-        usuario=request.user,
+    avisos_nao_lidos = _notificacoes_morador_qs(request.user, morador).filter(
 
         tipo='aviso',
 
@@ -253,8 +306,7 @@ def portal_home(request):
 
     ).count()
 
-    notificacoes_documentos = Notificacao.objects.filter(
-        usuario=request.user,
+    notificacoes_documentos = _notificacoes_morador_qs(request.user, morador).filter(
         tipo='aviso',
         lida=False,
         mensagem__icontains='documento'
@@ -460,9 +512,9 @@ def minhas_solicitacoes(request):
 
     morador = request.morador
 
-    Notificacao.objects.filter(
+    _notificacoes_morador_qs(request.user, morador).filter(
 
-        usuario=request.user, tipo='resposta_solicitacao', lida=False
+        tipo='resposta_solicitacao', lida=False
 
     ).update(lida=True)
 
@@ -658,9 +710,9 @@ def avisos(request):
 
     response = render(request, 'morador/avisos.html', context)
 
-    Notificacao.objects.filter(
+    _notificacoes_morador_qs(request.user, morador).filter(
 
-        usuario=request.user, tipo='aviso', lida=False
+        tipo='aviso', lida=False
 
     ).update(lida=True)
 
@@ -808,9 +860,9 @@ def minhas_reservas(request):
 
     morador = request.morador
 
-    Notificacao.objects.filter(
+    _notificacoes_morador_qs(request.user, morador).filter(
 
-        usuario=request.user, tipo='reserva', lida=False
+        tipo='reserva', lida=False
 
     ).update(lida=True)
 
@@ -951,6 +1003,14 @@ def mensagens(request):
 
         if destinatario_id and conteudo:
 
+            destinatario_id_str = str(destinatario_id).strip()
+
+            if not destinatario_id_str.isdigit() or int(destinatario_id_str) == usuario.id:
+
+                messages.error(request, 'Destinatário inválido para o seu condomínio.')
+
+                return redirect('morador_mensagens')
+
             from django.contrib.auth import get_user_model
 
             User = get_user_model()
@@ -963,7 +1023,7 @@ def mensagens(request):
 
                 | Q(porteiro_perfil__condominio=condominio),
 
-                id=destinatario_id,
+                id=int(destinatario_id_str),
 
                 tipo_usuario__in=['sindico', 'porteiro'],
 
@@ -1049,6 +1109,8 @@ def mensagens(request):
 
                     tag=f'msg-sindico-u{request.user.id}',
 
+                    excluir_usuario_id=usuario.id,
+
                 )
 
             messages.success(request, 'Mensagem enviada com sucesso!')
@@ -1111,19 +1173,13 @@ def mensagens(request):
 
     return render(request, 'morador/mensagens.html', context)
 
-@login_required
+@morador_required
 
 def ocorrencias(request):
 
-    pass
+    morador = request.morador
 
-    morador = get_morador_ativo(request)
-
-    if not morador:
-
-        return redirect('home')
-
-    condominio = get_condominio_ativo(request)
+    condominio = morador.condominio
 
     if request.method == 'POST':
 

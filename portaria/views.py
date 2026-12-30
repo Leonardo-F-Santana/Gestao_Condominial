@@ -39,6 +39,7 @@ from .utils import (
     enviar_push_teste_usuario,
     obter_caminho_logo_condominio,
     obter_icone_push_condominio,
+    obter_morador_aprovado,
     resolver_condominio_ativo,
 )
 
@@ -1940,6 +1941,10 @@ def _condominios_permitidos_midia(request):
         if sindico_perfil and sindico_perfil.condominio_id:
             cond_ids.add(sindico_perfil.condominio_id)
 
+    morador_aprovado = obter_morador_aprovado(user)
+    if morador_aprovado and morador_aprovado.condominio_id:
+        cond_ids.add(morador_aprovado.condominio_id)
+
     return cond_ids
 
 
@@ -2699,11 +2704,20 @@ def sindico_resultados_pauta(request, pauta_id):
 
 @login_required
 def morador_pautas_lista(request):
-    try:
-        morador = request.user.morador
-    except (Morador.DoesNotExist, AttributeError):
-        messages.error(request, "Acesso restrito a moradores.")
-        return redirect('home')
+    if getattr(request.user, 'tipo_usuario', '') == 'sindico':
+        morador = obter_morador_aprovado(request.user)
+        if not morador:
+            messages.warning(
+                request,
+                "Para acessar as votações no Modo Morador, é necessário possuir um cadastro de morador aprovado vinculado à sua conta.",
+            )
+            return redirect('sindico_painel')
+    else:
+        try:
+            morador = request.user.morador
+        except (Morador.DoesNotExist, AttributeError):
+            messages.error(request, "Acesso restrito a moradores.")
+            return redirect('home')
 
     condominio = morador.condominio
 
@@ -2850,10 +2864,18 @@ def morador_votar_pauta(request, pauta_id):
     if request.method != 'POST':
         return _erro_voto('Método não permitido', 405)
 
-    try:
-        morador = request.user.morador
-    except (Morador.DoesNotExist, AttributeError):
-        return _erro_voto('Apenas moradores podem votar.', 403)
+    if getattr(request.user, 'tipo_usuario', '') == 'sindico':
+        morador = obter_morador_aprovado(request.user)
+        if not morador:
+            return _erro_voto(
+                'Para votar no Modo Morador, é necessário possuir um cadastro de morador aprovado vinculado à sua conta.',
+                403,
+            )
+    else:
+        try:
+            morador = request.user.morador
+        except (Morador.DoesNotExist, AttributeError):
+            return _erro_voto('Apenas moradores podem votar.', 403)
 
     if not morador.condominio_id or morador.status_aprovacao != 'APROVADO':
         return _erro_voto(

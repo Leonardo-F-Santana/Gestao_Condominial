@@ -2952,3 +2952,417 @@ class PwaWhiteLabelMoradorTests(TestCase):
         self.assertEqual(resp_missing.status_code, 200)
         self.assertContains(resp_missing, '<link rel="apple-touch-icon" href="/static/img/icon-192.png">')
         self.assertNotContains(resp_missing, f'<link rel="apple-touch-icon" href="{url_logo}">')
+
+
+class DuploPapelSindicoMoradorTests(TestCase):
+    def setUp(self):
+        from datetime import time
+        from .models import AreaComum, Aviso, DocumentoCondominio, Mensagem, Notificacao, Ocorrencia, Porteiro
+
+        self.cond_a = Condominio.objects.create(nome='Condomínio Alfa Dual')
+        self.cond_b = Condominio.objects.create(nome='Condomínio Beta Dual')
+
+        # Síndico gestor de A e B, morador aprovado SOMENTE em A
+        self.user_dual = User.objects.create_user(
+            username='sindico_dual',
+            password='Password@123',
+            first_name='Jonas',
+            email='jonas@example.com',
+            tipo_usuario='sindico',
+            receber_push=True,
+        )
+        self.user_dual.condominios.add(self.cond_a, self.cond_b)
+        self.sindico_dual = Sindico.objects.create(
+            usuario=self.user_dual, condominio=self.cond_a, nome='Jonas Síndico'
+        )
+        self.morador_dual = Morador.objects.create(
+            usuario=self.user_dual,
+            condominio=self.cond_a,
+            nome='Jonas Morador',
+            bloco='A',
+            apartamento='101',
+            status_aprovacao='APROVADO',
+        )
+
+        # Outro síndico do Cond A (para testar envio de mensagem sem auto-notificação)
+        self.user_outro_sind = User.objects.create_user(
+            username='sindico_co_a',
+            password='Password@123',
+            first_name='Marina',
+            tipo_usuario='sindico',
+        )
+        self.user_outro_sind.condominios.add(self.cond_a)
+        Sindico.objects.create(usuario=self.user_outro_sind, condominio=self.cond_a, nome='Marina Co-Síndica')
+
+        # Síndico SEM ficha de morador
+        self.user_sind_puro = User.objects.create_user(
+            username='sindico_puro_dual',
+            password='Password@123',
+            first_name='Roberto',
+            tipo_usuario='sindico',
+        )
+        self.user_sind_puro.condominios.add(self.cond_a)
+        Sindico.objects.create(usuario=self.user_sind_puro, condominio=self.cond_a, nome='Roberto Puro')
+
+        # Morador comum do Cond A
+        self.user_mor_comum = User.objects.create_user(
+            username='morador_comum_dual',
+            password='Password@123',
+            first_name='Ana',
+            tipo_usuario='morador',
+        )
+        self.user_mor_comum.condominios.add(self.cond_a)
+        self.morador_comum = Morador.objects.create(
+            usuario=self.user_mor_comum,
+            condominio=self.cond_a,
+            nome='Ana Moradora',
+            bloco='A',
+            apartamento='202',
+            status_aprovacao='APROVADO',
+        )
+
+        # Porteiro do Cond A
+        self.user_porteiro_a = User.objects.create_user(
+            username='porteiro_dual_a',
+            password='Password@123',
+            tipo_usuario='porteiro',
+        )
+        self.user_porteiro_a.condominios.add(self.cond_a)
+        Porteiro.objects.create(usuario=self.user_porteiro_a, condominio=self.cond_a, nome='Lucas Porteiro')
+
+        # Pauta ativa no Cond A
+        agora = timezone.now()
+        self.pauta_a = Pauta.objects.create(
+            condominio=self.cond_a,
+            titulo='Pauta Dual A',
+            descricao='Aprovar pintura da fachada',
+            data_inicio=agora - timedelta(hours=1),
+            data_fim=agora + timedelta(hours=5),
+            abrangencia='GERAL',
+        )
+        self.opcao_a = Opcao.objects.create(pauta=self.pauta_a, texto='Sim')
+        Opcao.objects.create(pauta=self.pauta_a, texto='Não')
+
+        # Dados em A e B para validação de isolamento multi-tenant
+        self.aviso_a = Aviso.objects.create(
+            condominio=self.cond_a, titulo='Aviso Exclusivo Alfa', conteudo='Conteúdo A', ativo=True
+        )
+        self.aviso_b = Aviso.objects.create(
+            condominio=self.cond_b, titulo='Aviso Exclusivo Beta', conteudo='Conteúdo B', ativo=True
+        )
+        self.area_a = AreaComum.objects.create(
+            condominio=self.cond_a,
+            nome='Salão Alfa',
+            capacidade=30,
+            horario_abertura=time(8, 0),
+            horario_fechamento=time(22, 0),
+            ativo=True,
+        )
+        self.area_b = AreaComum.objects.create(
+            condominio=self.cond_b,
+            nome='Churrasqueira Beta',
+            capacidade=20,
+            horario_abertura=time(8, 0),
+            horario_fechamento=time(22, 0),
+            ativo=True,
+        )
+        self.doc_a = DocumentoCondominio.objects.create(
+            condominio=self.cond_a, titulo='Regimento Alfa', categoria='REGIMENTO', arquivo='documentos/alfa.pdf'
+        )
+        self.doc_b = DocumentoCondominio.objects.create(
+            condominio=self.cond_b, titulo='Regimento Beta', categoria='REGIMENTO', arquivo='documentos/beta.pdf'
+        )
+        # Limpa notificações geradas automaticamente pelo signal de DocumentoCondominio no setUp
+        Notificacao.objects.filter(usuario__in=[self.user_dual, self.user_mor_comum]).delete()
+        self.notif_a = Notificacao.objects.create(
+            usuario=self.user_dual, condominio=self.cond_a, tipo='aviso', mensagem='Notif A', lida=False
+        )
+        self.notif_b = Notificacao.objects.create(
+            usuario=self.user_dual, condominio=self.cond_b, tipo='aviso', mensagem='Notif B', lida=False
+        )
+        self.msg_b = Mensagem.objects.create(
+            condominio=self.cond_b,
+            remetente=self.user_outro_sind,
+            destinatario=self.user_dual,
+            conteudo='Mensagem privada do Cond B',
+            lida=False,
+        )
+        self.Ocorrencia = Ocorrencia
+        self.Notificacao = Notificacao
+        self.Mensagem = Mensagem
+
+    def test_sindico_com_morador_aprovado_alterna_opera_e_preserva_fluxo_padrao(self):
+        c = Client()
+        # Login padrão direciona para o fluxo do Síndico
+        resp_login = c.post(reverse('login'), {'username': 'sindico_dual', 'password': 'Password@123'})
+        self.assertEqual(resp_login.status_code, 302)
+        self.assertEqual(resp_login['Location'], reverse('sindico_home'))
+
+        # GET / também mantém o fluxo padrão do Síndico
+        resp_root = c.get(reverse('home'))
+        self.assertEqual(resp_root.status_code, 302)
+        self.assertEqual(resp_root['Location'], reverse('sindico_home'))
+
+        # No painel do Síndico vê botão Modo Morador e manifest exclusivo do Síndico
+        resp_sind = c.get(reverse('sindico_painel'))
+        self.assertEqual(resp_sind.status_code, 200)
+        self.assertContains(resp_sind, 'Modo Morador')
+        self.assertContains(resp_sind, f'/pwa/manifest/sindico/{self.user_dual.pwa_token}.json')
+
+        # Alterna para o Modo Morador e navega por todas as telas principais
+        rotas_morador = [
+            reverse('morador_home'),
+            reverse('morador_encomendas'),
+            reverse('morador_solicitacoes'),
+            reverse('morador_avisos'),
+            reverse('morador_reservas'),
+            reverse('morador_areas_disponiveis'),
+            reverse('morador_cobrancas'),
+            reverse('morador_ocorrencias'),
+            reverse('morador_documentos'),
+            reverse('morador_pautas_lista'),
+            reverse('morador_mensagens'),
+            reverse('editar_perfil_morador'),
+        ]
+        url_manifest_a = reverse('manifest_dinamico', kwargs={'codigo_convite': self.cond_a.codigo_convite})
+        for rota in rotas_morador:
+            r = c.get(rota)
+            self.assertEqual(r.status_code, 200, f'Falha em {rota}')
+            self.assertContains(r, 'Voltar ao Painel do Síndico')
+            self.assertContains(r, f'<link rel="manifest" href="{url_manifest_a}">')
+            self.assertNotContains(r, '/pwa/manifest/sindico/')
+            self.assertNotContains(r, '/trocar-condominio/')
+
+        # Editar perfil no Modo Morador preserva tipo_usuario='sindico' e receber_push=True
+        resp_edit = c.post(
+            reverse('editar_perfil_morador'),
+            {'username': 'sindico_dual', 'email': 'jonas.novo@example.com', 'telefone': '11988880000'},
+        )
+        self.assertEqual(resp_edit.status_code, 302)
+        self.user_dual.refresh_from_db()
+        self.morador_dual.refresh_from_db()
+        self.assertEqual(self.user_dual.tipo_usuario, 'sindico')
+        self.assertTrue(self.user_dual.receber_push)
+        self.assertEqual(self.user_dual.email, 'jonas.novo@example.com')
+        self.assertEqual(self.morador_dual.telefone, '11988880000')
+
+        # Mensagens no Modo Morador: auto-envio bloqueado sem erro e envio a outro síndico sem auto-notificação
+        self.Notificacao.objects.filter(usuario=self.user_dual).delete()
+        resp_self = c.post(
+            reverse('morador_mensagens'),
+            {'destinatario_id': self.user_dual.id, 'conteudo': 'Auto mensagem proibida'},
+        )
+        self.assertEqual(resp_self.status_code, 302)
+        self.assertFalse(
+            self.Mensagem.objects.filter(remetente=self.user_dual, destinatario=self.user_dual).exists()
+        )
+
+        resp_outro = c.post(
+            reverse('morador_mensagens'),
+            {'destinatario_id': self.user_outro_sind.id, 'conteudo': 'Mensagem para co-síndica'},
+        )
+        self.assertEqual(resp_outro.status_code, 302)
+        self.assertTrue(
+            self.Mensagem.objects.filter(
+                condominio=self.cond_a, remetente=self.user_dual, destinatario=self.user_outro_sind
+            ).exists()
+        )
+        self.assertFalse(
+            self.Notificacao.objects.filter(usuario=self.user_dual, condominio=self.cond_a).exists()
+        )
+        self.assertTrue(
+            self.Notificacao.objects.filter(usuario=self.user_outro_sind, condominio=self.cond_a).exists()
+        )
+
+    def test_sindico_sem_morador_ou_nao_aprovado_bloqueado_sem_logout(self):
+        c = Client()
+        c.force_login(self.user_sind_puro)
+
+        # 1) Síndico SEM Morador não vê o botão e é redirecionado sem sofrer logout
+        resp_painel = c.get(reverse('sindico_painel'))
+        self.assertEqual(resp_painel.status_code, 200)
+        self.assertFalse(resp_painel.context['pode_usar_modo_morador'])
+        self.assertNotContains(resp_painel, 'href="/morador/"')
+
+        for rota in (reverse('morador_home'), reverse('morador_ocorrencias'), reverse('morador_pautas_lista')):
+            r = c.get(rota)
+            self.assertEqual(r.status_code, 302, f'Esperado bloqueio em {rota}')
+            self.assertEqual(r['Location'], reverse('sindico_painel'))
+            self.assertIn('_auth_user_id', c.session, 'Síndico NÃO pode sofrer logout ao ser bloqueado')
+
+        r_votar = c.post(
+            reverse('morador_votar_pauta', kwargs={'pauta_id': self.pauta_a.id}),
+            {'opcao_id': self.opcao_a.id},
+        )
+        self.assertEqual(r_votar.status_code, 403)
+
+        # 2) Síndico COM Morador em AGUARDANDO / RECUSADO / INATIVO continua bloqueado sem logout
+        mor_puro = Morador.objects.create(
+            usuario=self.user_sind_puro,
+            condominio=self.cond_a,
+            nome='Roberto Morador',
+            apartamento='301',
+            status_aprovacao='AGUARDANDO',
+        )
+        for status_bloqueado in ('AGUARDANDO', 'RECUSADO', 'INATIVO'):
+            mor_puro.status_aprovacao = status_bloqueado
+            mor_puro.save(update_fields=['status_aprovacao'])
+
+            resp_p = c.get(reverse('sindico_painel'))
+            self.assertEqual(resp_p.status_code, 200)
+            self.assertFalse(resp_p.context['pode_usar_modo_morador'])
+            self.assertNotContains(resp_p, 'href="/morador/"')
+
+            for rota in (reverse('morador_home'), reverse('morador_ocorrencias'), reverse('morador_pautas_lista')):
+                r = c.get(rota)
+                self.assertEqual(r.status_code, 302, f'Status {status_bloqueado} deveria bloquear {rota}')
+                self.assertEqual(r['Location'], reverse('sindico_painel'))
+                self.assertIn('_auth_user_id', c.session)
+
+            r_v = c.post(
+                reverse('morador_votar_pauta', kwargs={'pauta_id': self.pauta_a.id}),
+                {'opcao_id': self.opcao_a.id},
+            )
+            self.assertEqual(r_v.status_code, 403)
+
+    def test_morador_comum_status_notificacao_legada_e_bloqueio_sindico(self):
+        # Notificação legada sem condomínio continua visível para morador comum
+        self.Notificacao.objects.create(
+            usuario=self.user_mor_comum, condominio=None, tipo='aviso', mensagem='Aviso legado', lida=False
+        )
+        c = Client()
+        c.force_login(self.user_mor_comum)
+
+        resp_home = c.get(reverse('morador_home'))
+        self.assertEqual(resp_home.status_code, 200)
+        self.assertEqual(resp_home.context['avisos_nao_lidos'], 1)
+        self.assertNotContains(resp_home, 'Voltar ao Painel do Síndico')
+
+        # Bloqueio total no painel do síndico
+        for rota_sind in (reverse('sindico_home'), reverse('sindico_painel')):
+            r = c.get(rota_sind)
+            self.assertEqual(r.status_code, 302)
+
+        # Morador comum AGUARDANDO continua vendo aguardando_aprovacao.html
+        self.morador_comum.status_aprovacao = 'AGUARDANDO'
+        self.morador_comum.save(update_fields=['status_aprovacao'])
+        resp_aguard = c.get(reverse('morador_home'))
+        self.assertEqual(resp_aguard.status_code, 200)
+        self.assertContains(resp_aguard, 'Acesso em Análise')
+
+        # Morador comum RECUSADO e INATIVO é bloqueado (redirect para login)
+        for status_bloq in ('RECUSADO', 'INATIVO'):
+            self.morador_comum.status_aprovacao = status_bloq
+            self.morador_comum.save(update_fields=['status_aprovacao'])
+            c.force_login(self.user_mor_comum)
+            r_bloq = c.get(reverse('morador_home'))
+            self.assertEqual(r_bloq.status_code, 302)
+            self.assertIn(reverse('login'), r_bloq['Location'])
+
+    def test_isolamento_multi_tenant_sindico_gestor_ab_morador_apenas_a(self):
+        c = Client()
+        c.force_login(self.user_dual)
+
+        # Síndico seleciona Condomínio B na sessão do Modo Síndico
+        session = c.session
+        session['condominio_ativo_id'] = self.cond_b.id
+        session.save()
+
+        # No painel do Síndico está gerenciando Condomínio B
+        resp_sind_b = c.get(reverse('sindico_painel'))
+        self.assertEqual(resp_sind_b.status_code, 200)
+        self.assertContains(resp_sind_b, 'Condomínio Beta Dual')
+
+        # Ao entrar no Modo Morador: vê EXCLUSIVAMENTE Condomínio A (dados, avisos, áreas, docs, manifest e badges)
+        resp_m_home = c.get(reverse('morador_home'))
+        self.assertEqual(resp_m_home.status_code, 200)
+        self.assertEqual(resp_m_home.context['condominio_atual'].id, self.cond_a.id)
+        self.assertEqual(resp_m_home.context['avisos_nao_lidos'], 1)  # apenas notif_a, nunca notif_b
+        self.assertEqual(resp_m_home.context['mensagens_nao_lidas'], 0)  # msg_b do Cond B não vaza
+        self.assertContains(resp_m_home, 'Condomínio Alfa Dual')
+        self.assertContains(resp_m_home, 'Aviso Exclusivo Alfa')
+        self.assertNotContains(resp_m_home, 'Condomínio Beta Dual')
+        self.assertNotContains(resp_m_home, 'Aviso Exclusivo Beta')
+
+        resp_m_avisos = c.get(reverse('morador_avisos'))
+        self.assertContains(resp_m_avisos, 'Aviso Exclusivo Alfa')
+        self.assertNotContains(resp_m_avisos, 'Aviso Exclusivo Beta')
+        # Marcar avisos como lidos no Modo Morador marca apenas notif_a e PRESERVA notif_b intacta
+        self.notif_a.refresh_from_db()
+        self.notif_b.refresh_from_db()
+        self.assertTrue(self.notif_a.lida)
+        self.assertFalse(self.notif_b.lida)
+
+        resp_m_areas = c.get(reverse('morador_areas_disponiveis'))
+        self.assertContains(resp_m_areas, 'Salão Alfa')
+        self.assertNotContains(resp_m_areas, 'Churrasqueira Beta')
+
+        resp_m_docs = c.get(reverse('morador_documentos'))
+        self.assertContains(resp_m_docs, 'Regimento Alfa')
+        self.assertNotContains(resp_m_docs, 'Regimento Beta')
+
+        # Registrar ocorrência no Modo Morador grava estritamente no Condomínio A (jamais em B)
+        resp_oc = c.post(
+            reverse('morador_ocorrencias'),
+            {'infrator': 'Apto 102', 'descricao': 'Vazamento na garagem de Alfa'},
+        )
+        self.assertEqual(resp_oc.status_code, 302)
+        oc_criada = self.Ocorrencia.objects.get(descricao='Vazamento na garagem de Alfa')
+        self.assertEqual(oc_criada.condominio_id, self.cond_a.id)
+        self.assertEqual(oc_criada.autor_id, self.morador_dual.id)
+
+        # Sessão do Modo Síndico permanece intacta em Condomínio B ao voltar
+        self.assertEqual(c.session.get('condominio_ativo_id'), self.cond_b.id)
+        resp_volta = c.get(reverse('sindico_painel'))
+        self.assertEqual(resp_volta.status_code, 200)
+        self.assertContains(resp_volta, 'Condomínio Beta Dual')
+
+    @override_settings(
+        WEBPUSH_ASYNC=False,
+        VAPID_PRIVATE_KEY='fake_vapid_private_key_for_test',
+        VAPID_ADMIN_EMAIL='mailto:teste@kstech.com',
+    )
+    @patch('pywebpush.webpush')
+    def test_webpush_encomenda_e_visitante_para_sindico_morador(self, mock_webpush):
+        import json
+
+        PushSubscription.objects.create(
+            usuario=self.user_dual,
+            endpoint='https://fcm.googleapis.com/fcm/send/sindico-dual-push',
+            p256dh='k_dual',
+            auth='a_dual',
+        )
+        c_port = Client()
+        c_port.force_login(self.user_porteiro_a)
+
+        # 1) Encomenda para o síndico-morador dispara push com link /morador/encomendas/
+        resp_enc = c_port.post(
+            reverse('registrar_encomenda'),
+            {
+                'morador_encomenda': self.morador_dual.id,
+                'volume': 'Caixa Amazon',
+                'destinatario_alternativo': '',
+            },
+        )
+        self.assertEqual(resp_enc.status_code, 302)
+        self.assertEqual(mock_webpush.call_count, 1)
+        payload_enc = json.loads(mock_webpush.call_args.kwargs['data'])
+        self.assertEqual(payload_enc['link'], '/morador/encomendas/')
+
+        # 2) Visitante para o síndico-morador dispara push com link /morador/?visitante_id=...
+        mock_webpush.reset_mock()
+        resp_vis = c_port.post(
+            reverse('registrar_visitante'),
+            {
+                'nome_completo': 'Carlos Visitante',
+                'cpf': '',
+                'placa_veiculo': '',
+                'morador_responsavel': self.morador_dual.id,
+                'quem_autorizou': 'Morador',
+                'observacoes': '',
+            },
+        )
+        self.assertEqual(resp_vis.status_code, 302)
+        self.assertEqual(mock_webpush.call_count, 1)
+        payload_vis = json.loads(mock_webpush.call_args.kwargs['data'])
+        self.assertTrue(payload_vis['link'].startswith('/morador/?visitante_id='))

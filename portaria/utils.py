@@ -444,6 +444,43 @@ def condominio_logo_disponivel(condominio):
     return bool(full_path)
 
 
+def obter_morador_aprovado(user):
+    """
+    Retorna o perfil Morador vinculado ao usuário somente quando autenticado,
+    associado a um condomínio e com status_aprovacao == 'APROVADO'.
+    """
+    if not user or not getattr(user, 'is_authenticated', False):
+        return None
+    try:
+        morador = user.morador
+    except (ObjectDoesNotExist, AttributeError):
+        return None
+    if not morador or not getattr(morador, 'condominio_id', None):
+        return None
+    if getattr(morador, 'status_aprovacao', None) != 'APROVADO':
+        return None
+    return morador
+
+
+def usuario_pode_usar_modo_morador(user):
+    """
+    Retorna True somente para síndicos (tipo_usuario == 'sindico') que possuam
+    um perfil Morador aprovado vinculado à mesma conta.
+    """
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    if getattr(user, 'tipo_usuario', '') != 'sindico':
+        return False
+    return obter_morador_aprovado(user) is not None
+
+
+def usuario_pode_voltar_modo_sindico(user):
+    """Retorna True somente para usuários com tipo_usuario == 'sindico'."""
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    return getattr(user, 'tipo_usuario', '') == 'sindico'
+
+
 def obter_icone_push_condominio(condominio):
     """
     Retorna a URL pública da logo do condomínio para uso em notificações WebPush
