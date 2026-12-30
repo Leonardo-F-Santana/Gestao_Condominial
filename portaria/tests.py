@@ -2776,6 +2776,131 @@ class AdminUXIntegridadeTests(TestCase):
             {self.cond_a.id, self.cond_b.id, self.cond_c.id},
         )
 
+    def test_sindico_change_morador_inline_extra_e_post_opcional(self):
+        from django.contrib.admin.sites import site
+        from django.test import RequestFactory
+        from .admin import MoradorInline, MoradorSindicoInline
+
+        u_sind = User.objects.create_user(
+            username='sind_inline_opc',
+            password='Password@123',
+            first_name='Marcos',
+            last_name='Oliveira',
+            email='marcos.old@example.com',
+            tipo_usuario='sindico',
+        )
+        u_sind.condominios.add(self.cond_a)
+        Sindico.objects.create(usuario=u_sind, condominio=self.cond_a, nome='Marcos Oliveira')
+
+        rf = RequestFactory()
+        req = rf.get('/admin/')
+        req.user = self.super_admin
+
+        inline_base = MoradorInline(User, site)
+        inline_sind = MoradorSindicoInline(User, site)
+
+        # 1) get_extra: obj is None -> 0; usuário sem Morador -> 1
+        self.assertEqual(inline_base.extra, 1)
+        self.assertEqual(inline_base.max_num, 1)
+        self.assertEqual(inline_base.get_extra(req, obj=None), 0)
+        self.assertEqual(inline_sind.get_extra(req, obj=None), 0)
+        self.assertEqual(inline_base.get_extra(req, obj=u_sind), 1)
+        self.assertEqual(inline_sind.get_extra(req, obj=u_sind), 1)
+
+        url_change = reverse('admin:portaria_customuser_change', args=[u_sind.id])
+
+        # 2) GET sem Morador renderiza TOTAL_FORMS=1, INITIAL_FORMS=0 e campos visíveis do inline 0
+        resp_get = self.client_admin.get(url_change)
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, 'name="morador-TOTAL_FORMS" value="1"')
+        self.assertContains(resp_get, 'name="morador-INITIAL_FORMS" value="0"')
+        self.assertContains(resp_get, 'name="morador-0-condominio"')
+        self.assertContains(resp_get, 'name="morador-0-nome"')
+        self.assertContains(resp_get, 'name="morador-0-apartamento"')
+        self.assertContains(resp_get, 'name="morador-0-status_aprovacao"')
+
+        # 3a) POST salvando síndico SEM preencher ficha (morador-0-condominio vazio '')
+        payload_sem_ficha_vazio = {
+            'username': u_sind.username,
+            'first_name': 'Marcos',
+            'last_name': 'Pereira',
+            'email': 'marcos.vazio@example.com',
+            'is_active': 'on',
+            'tipo_usuario': 'sindico',
+            'condominios': [self.cond_a.id],
+            'morador-TOTAL_FORMS': '1',
+            'morador-INITIAL_FORMS': '0',
+            'morador-MIN_NUM_FORMS': '0',
+            'morador-MAX_NUM_FORMS': '1',
+            'morador-0-id': '',
+            'morador-0-usuario': str(u_sind.id),
+            'morador-0-condominio': '',
+            'morador-0-nome': '',
+            'morador-0-email': '',
+            'morador-0-cpf': '',
+            'morador-0-telefone': '',
+            'morador-0-bloco': '',
+            'morador-0-apartamento': '',
+            'morador-0-status_aprovacao': 'APROVADO',
+        }
+        resp_post_vazio = self.client_admin.post(url_change, payload_sem_ficha_vazio)
+        self.assertEqual(resp_post_vazio.status_code, 302)
+        u_sind.refresh_from_db()
+        self.assertEqual(u_sind.last_name, 'Pereira')
+        self.assertEqual(u_sind.email, 'marcos.vazio@example.com')
+        self.assertFalse(Morador.objects.filter(usuario=u_sind).exists())
+
+        # 3b) POST salvando síndico SEM preencher ficha (morador-0-condominio omitido, como faz o Select2)
+        payload_sem_ficha_omitido = dict(payload_sem_ficha_vazio)
+        payload_sem_ficha_omitido.pop('morador-0-condominio')
+        payload_sem_ficha_omitido['last_name'] = 'Almeida'
+        payload_sem_ficha_omitido['email'] = 'marcos.omitido@example.com'
+
+        resp_post_omitido = self.client_admin.post(url_change, payload_sem_ficha_omitido)
+        self.assertEqual(resp_post_omitido.status_code, 302)
+        u_sind.refresh_from_db()
+        self.assertEqual(u_sind.last_name, 'Almeida')
+        self.assertEqual(u_sind.email, 'marcos.omitido@example.com')
+        self.assertFalse(Morador.objects.filter(usuario=u_sind).exists())
+
+        # 4) POST salvando síndico PREENCHENDO a ficha de Morador -> cria Morador e garante condomínio em user.condominios
+        payload_com_ficha = dict(payload_sem_ficha_vazio)
+        payload_com_ficha.update({
+            'morador-0-condominio': str(self.cond_b.id),
+            'morador-0-nome': 'Marcos Morador Dual',
+            'morador-0-email': 'marcos.morador@example.com',
+            'morador-0-bloco': 'B',
+            'morador-0-apartamento': '404',
+            'morador-0-status_aprovacao': 'APROVADO',
+        })
+        resp_post_preenchido = self.client_admin.post(url_change, payload_com_ficha)
+        self.assertEqual(resp_post_preenchido.status_code, 302)
+
+        morador_criado = Morador.objects.filter(usuario=u_sind).first()
+        self.assertIsNotNone(morador_criado)
+        self.assertEqual(morador_criado.condominio_id, self.cond_b.id)
+        self.assertEqual(morador_criado.nome, 'Marcos Morador Dual')
+        self.assertEqual(morador_criado.bloco, 'B')
+        self.assertEqual(morador_criado.apartamento, '404')
+        self.assertEqual(morador_criado.status_aprovacao, 'APROVADO')
+        self.assertEqual(
+            set(u_sind.condominios.values_list('id', flat=True)),
+            {self.cond_a.id, self.cond_b.id},
+        )
+
+        # Com ficha vinculada, get_extra volta a retornar 0
+        self.assertEqual(inline_base.get_extra(req, obj=u_sind), 0)
+        self.assertEqual(inline_sind.get_extra(req, obj=u_sind), 0)
+
+        # GET seguinte renderiza INITIAL_FORMS=1 e TOTAL_FORMS=1 com dados salvos, sem formulário extra duplicado
+        resp_get_pos = self.client_admin.get(url_change)
+        self.assertEqual(resp_get_pos.status_code, 200)
+        self.assertContains(resp_get_pos, 'name="morador-INITIAL_FORMS" value="1"')
+        self.assertContains(resp_get_pos, 'name="morador-TOTAL_FORMS" value="1"')
+        self.assertContains(resp_get_pos, 'Marcos Morador Dual')
+        self.assertContains(resp_get_pos, '404')
+        self.assertNotContains(resp_get_pos, 'name="morador-1-nome"')
+
 
 class PwaWhiteLabelMoradorTests(TestCase):
     def setUp(self):

@@ -153,7 +153,9 @@ class MoradorInline(StackedInline):
 
     model = Morador
 
-    extra = 0
+    extra = 1
+
+    max_num = 1
 
     can_delete = False
 
@@ -162,6 +164,14 @@ class MoradorInline(StackedInline):
     verbose_name = "Ficha de Morador"
 
     verbose_name_plural = "Ficha de Morador"
+
+    def get_extra(self, request, obj=None, **kwargs):
+
+        if obj is None or not getattr(obj, 'pk', None) or Morador.objects.filter(usuario=obj).exists():
+
+            return 0
+
+        return 1
 
 
 class MoradorSindicoInline(MoradorInline):
